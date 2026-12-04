@@ -43,16 +43,24 @@ through the host's playit.gg tunnel.
   function (or one instruction) through a small stub in a code page just below the game image.
   RemotePrediction (1409224DD: a network car whose player has no user in the session gets a stand-in user that says
   no), GameplayLog (1409C88E0: an event for a user with no log record is left out), TorqueScale (14105E530: a missing
-  upgrade rowset is read as empty), TorqueLoad (140FCFE70: a car whose engine, camshaft or torque curve is missing
-  or unusable goes down the game's own unavailable-car path and shows as its stand-in car). Test switches
+  upgrade rowset is read as empty), TorqueLoad (140FCFE70: a car whose engine, camshaft, torque curve, drivetrain,
+  body, clutch or tyre compound records are missing or unusable goes down the game's own unavailable-car path and
+  shows as its stand-in car; a car pack car whose tyre compound has no `List_TireCompound` row crashed at
+  1412E26DD before 1.4.0). Test switches
   `TestForce` / `TestRejectCar` trigger the guards' other path on purpose.
 - `online.c` – starts the local server (hidden, ends with the game), sets up and runs the playit agent,
   decides where the game's UDP goes (`online_set_join`), asks GitHub for the newest release (`CheckUpdates`),
   runs `update.py` / `restart.py` from the update row, and notices a playit agent deleted on playit.gg
   (`InvalidAgentKey`).
 - `menu.c` – the HORIZON CONNECT pages in the pause menu: native pages of the game (a VideoOptions page with its own
-  XAML), the server list with status pings, adding / editing servers, hosting; joining fires the pause menu's
-  own `online_private_freeroam` transition.
+  XAML, laid out as rows or as tiles in the game's own tile styles), the server tiles with status pings (`FH2O?`:
+  players and names in each session), My server (hosting), adding a server; joining fires the pause menu's own
+  `online_private_freeroam` or `online_private_roadtrip` transition. The game's online tiles (Social: free roam and
+  Road Trip, public and private) open the server tiles instead: the function every pause tile calls to fire its
+  transition (141422F10) starts with a jump to the plugin's, which passes everything else on. Before joining a Road
+  Trip it sends the server the number of cars per class in the player's garage (`FH2C!`, from the game's
+  `Profile0_Career_Garage`). The first time the server list opens after an update to 1.4 a page of tiles shows
+  what's new (`[menu] IntroSeen`).
 - `trace.c`, `input.c`, `json.c`, `proxy.c` – debugging aids (breakpoint traces, scripted controller input,
   JSON and WinRT call logging).
 
@@ -108,6 +116,23 @@ through the host's playit.gg tunnel.
 - After a racer's finish (its MsgScoreKeyframe) its car goes to the others in another universe (17, FH2MP's phasing
   of a car across an event boundary), so they don't draw it on the results and rewards screens; shown again when
   its console clears RenderReady (back in free roam), at the next event, or after 5 minutes.
+- Road Trips (`roadtrip.py`, ported from FH2MP's road trip, GPL-3.0). The game port serves two sessions side by
+  side, each a `Relay` of its own: the free roam and a Road Trip. `relay.Hub` routes each console by the lobby type
+  in its OpenConnection (1 Road Trip, 2 free roam); a console that switches comes with a new OpenConnection from the
+  same address and leaves the other session. In the Road Trip session the server runs Turn 10's loop: it owns
+  RoadTripSynced (router 9: location, completed events, next event, State, StateEndTime) and updates each console's
+  own RoadTripEventSelection (the vote screen: three locations from the game database's `AnthemOnlineEvents`, four
+  events each, a car class each, the votes). Vote (MsgVoteForTrack 47; it closes early once every console in the
+  session voted and nobody is on the way in) → car select → ConfigureGameOptionsForRoadTripEvent (50) to the
+  console that has been in the session longest, which writes the event into the lobby's GameOptions and answers
+  51 → drive (time by distance; over when everyone's RoadTripPlayerSynced says ArrivedAtDestination) → prepare
+  (everyone ready) → the event, run by the same `event_tick` as a free roam race → FinaliseEvent → the next of the
+  four events, then a new vote. The classes are drawn once per vote from the garages of everyone on the server and
+  everyone who sent theirs in the last minutes (`FH2C!`): classes every player has a car in. The host's game writes
+  3 laps into every event; `RoadTrip.fix_laps` writes the event's own `NumLaps` with the laps end condition into
+  each GameOptions update and sends the change to the host's console too (FH2MP `rtFixLaps`). `FH2O!` also says
+  who is on the Road Trip and where it is (`roadtrip`, `trip`, `stage`, `event`). `tools/sim_roadtrip.py` tests
+  the loop with simulated consoles.
 - `drivatars.py` – work in progress, off: with `server\test-drivatars.txt` (a number) the relay adds the
   single-player Drivatars to a race as players without a console (copies of the leader's player objects, with
   their names and a car of the leader's class). They only follow the leader's car so far.

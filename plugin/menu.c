@@ -17,6 +17,9 @@
 //   an address on the clipboard (A saves it), My server (its page: start/stop, join, address for friends, name), the
 //   saved servers (a page each: join free roam / Road Trip, copy the address, rename, delete) and "Add server".
 //
+// The first time the server list opens after updating to 1.4, a page of tiles in front of it shows what's new
+// (once; A or B goes on to the list).
+//
 // Every action is a row (A); B goes back. There are no hidden buttons.
 //
 // Input: the page's own button handler (VideoOptions vtable +0x578) is hooked so A and X are ours (the game's A
@@ -94,10 +97,19 @@ static void menu_key_load(void) {
 #define MAX_SERVERS 16
 #define MAX_ROWS 40
 
-enum { PAGE_NONE, PAGE_LIST, PAGE_EDIT, PAGE_HOST, PAGE_JOIN, PAGE_SERVER, PAGE_KIND };
+enum { PAGE_NONE, PAGE_LIST, PAGE_EDIT, PAGE_HOST, PAGE_JOIN, PAGE_SERVER, PAGE_KIND, PAGE_INTRO };
 enum { ROW_OWN, ROW_SERVER, ROW_ADD, ROW_HOST, ROW_NAME, ROW_ADDRESS, ROW_SAVE, ROW_CANCEL, ROW_DELETE,
        ROW_STATUS, ROW_HOSTADDR, ROW_HOSTTOGGLE, ROW_OWNNAME, ROW_SETUP, ROW_HOSTJOIN, ROW_EMPTY, ROW_UPDATE, ROW_AGENTGONE, ROW_NEWAGENT,
-       ROW_FREEROAM, ROW_ROADTRIP, ROW_CLIP, ROW_HOSTMENU, ROW_COPYADDR, ROW_RENAME, ROW_SRVDELETE, ROW_KIND };
+       ROW_FREEROAM, ROW_ROADTRIP, ROW_CLIP, ROW_HOSTMENU, ROW_COPYADDR, ROW_RENAME, ROW_SRVDELETE, ROW_KIND, ROW_INTRO };
+// What's new: shown once in front of the server list after an update that changed the menu ([menu] IntroSeen=).
+#define INTRO_VERSION L"1.4"
+static wchar_t g_introNote[MAX_ROWS][160];   // an intro tile's short text (its status line)
+static int g_introNew[MAX_ROWS];             // the intro tile is about something new (orange NEW above its text)
+static int intro_due(void) {
+  wchar_t seen[16] = L"";
+  GetPrivateProfileStringW(L"menu", L"IntroSeen", L"", seen, 16, g_ini);
+  return wcscmp(seen, INTRO_VERSION) != 0;
+}
 static int g_pageTiles;   // the open page is tiles (left/right) rather than rows (up/down)
 #define COUNT_ROW(i) ((i) + MAX_ROWS / 2)   // a tile's second line (its player count) uses the upper half of the rows' values
 static int g_fromKind;   // the server tiles were opened from F12's first page (B goes back to it)
@@ -566,6 +578,7 @@ static void row_text(int i, wchar_t *out, int n) {
     else _snwprintf(out, n, L"%ls", g_hostState > 0 ? host_state_text() : TR(L"startet deinen Server", L"starts your server"));
     break;
   case ROW_KIND: out[0] = 0; break;
+  case ROW_INTRO: _snwprintf(out, n, L"%ls", g_introNote[i]); break;
   case ROW_HOSTMENU:
     if (g_agentDeleted && g_hostState <= 0) _snwprintf(out, n, L"%ls", TR(L"Agent gelöscht ›", L"agent deleted ›"));
     else if (!host_set_up()) _snwprintf(out, n, L"%ls", TR(L"einrichten ›", L"set up ›"));
@@ -630,6 +643,7 @@ static void count_text(int i, wchar_t *out, int n) {
   case ROW_SERVER: p = ping_for(g_servers[g_rowServer[i]].address); break;
   case ROW_OWN: case ROW_HOSTJOIN: if (g_hostState == 3) p = &g_ping[MAX_SERVERS]; break;
   }
+  if (g_rowKind[i] == ROW_INTRO) { _snwprintf(out, n, L"%ls", g_introNew[i] ? TR(L"NEU", L"NEW") : L" "); return; }
   long players = !p || p->state != PING_UP ? 0 : trip ? p->roadtrip : p->players;
   if (players == 1) _snwprintf(out, n, L"%ls", TR(L"1 SPIELER", L"1 PLAYER"));
   else if (players > 1) _snwprintf(out, n, TR(L"%ld SPIELER", L"%ld PLAYERS"), players);
@@ -773,7 +787,49 @@ static int open_page(void *pause, int kind) {
   const wchar_t *title = L"HORIZON CONNECT", *a = TR(L"Auswählen", L"Select"), *x = NULL, *y = NULL;
   wchar_t text[700];
   g_layout = LAYOUT_ROWS;
-  if (kind == PAGE_KIND) {   // F12: which kind of online session, as the game's own tiles
+  if (kind == PAGE_LIST && intro_due()) kind = PAGE_INTRO;   // what's new, once, in front of the server list
+  if (kind == PAGE_INTRO) {
+    g_layout = LAYOUT_TILES;
+    title = TR(L"NEU IN HORIZON CONNECT 1.4", L"NEW IN HORIZON CONNECT 1.4");
+    a = TR(L"Weiter", L"Continue");
+    static const struct { const wchar_t *de, *en, *note_de, *note_en, *help_de, *help_en, *icon; int fresh; } tiles[] = {
+      { L"SERVER ALS KACHELN", L"SERVERS AS TILES",
+        L"Jeder Server ist eine Kachel. In Orange: wie viele gerade da sind, darunter ihre Namen.",
+        L"Every server is a tile. In orange: how many are there right now, their names below.",
+        L"Die Kacheln Freie Fahrt Online und Online-Autotour im Pausenmenü (Sozial) öffnen jetzt deine Server; F12 geht weiterhin. Auf einer Server-Kachel: A beitreten, X Adresse kopieren, Y aus der Liste entfernen (zweimal drücken).",
+        L"The Online Free Roam and Online Road Trip tiles in the pause menu (Social) now open your servers; F12 still works. On a server tile: A joins, X copies the address, Y removes it from the list (press twice).",
+        TILE_ICON(L"PlayerList"), 0 },
+      { L"MEIN SERVER", L"MY SERVER",
+        L"A öffnet seine Seite: an/aus, beitreten, Adresse.",
+        L"A opens its page: on/off, join, address.",
+        L"Dein eigener Server hat jetzt eine eigene Seite: Server an/aus, Beitreten und Adresse. A auf Adresse kopiert sie, dann schickst du sie deinen Freunden.",
+        L"Your own server now has a page of its own: Server on/off, Join and Address. A on Address copies it; then send it to your friends.",
+        TILE_ICON(L"PrivateOnlineSession"), 0 },
+      { L"ADRESSE VON FREUNDEN", L"A FRIEND'S ADDRESS",
+        L"Einfach kopieren (Strg+C). Sie erscheint dann als neue Kachel.",
+        L"Just copy it (Ctrl+C). It then shows up as a new tile.",
+        L"Schickt dir jemand seine Adresse, kopiere sie. Beim nächsten Öffnen steht sie als Kachel „neu“ in der Liste: A tritt bei und speichert den Server.",
+        L"When someone sends you their address, copy it. The next time the list opens it is there as a \"new\" tile: A joins and saves the server.",
+        TILE_ICON(L"NewSession"), 0 },
+      { L"ONLINE-AUTOTOUR", L"ONLINE ROAD TRIP",
+        L"Zusammen abstimmen, hinfahren, vier Events fahren.",
+        L"Vote together, drive there, race four events.",
+        L"Auf jedem Server gibt es jetzt eine Online-Autotour: ihr stimmt über das Ziel ab, wählt ein Auto der Klasse, fahrt hin und fahrt dort vier Events, dann geht es zum nächsten Ziel. Der Host braucht dafür Horizon Connect 1.4.",
+        L"Every server now has an online Road Trip: vote where to go, pick a car of the class, drive there and race four events, then on to the next. The host needs Horizon Connect 1.4 for it.",
+        TILE_ICON(L"RoadTripProgress"), 1 },
+      { L"LOS GEHT'S", L"LET'S GO",
+        L"A: weiter zu deinen Servern.",
+        L"A: on to your servers.",
+        L"Diese Seite kommt nur einmal. A: weiter zu deinen Servern.",
+        L"This page shows only once. A: on to your servers.",
+        TILE_ICON(L"JoinClub"), 0 },
+    };
+    for (size_t t = 0; t < sizeof tiles / sizeof *tiles; t++) {
+      g_introNew[n] = tiles[t].fresh;
+      wcsncpy(g_introNote[n], TR(tiles[t].note_de, tiles[t].note_en), 159); g_introNote[n][159] = 0;
+      add_tile(rows, &n, ROW_INTRO, -1, TR(tiles[t].de, tiles[t].en), TR(tiles[t].help_de, tiles[t].help_en), tiles[t].icon);
+    }
+  } else if (kind == PAGE_KIND) {   // F12: which kind of online session, as the game's own tiles
     g_layout = LAYOUT_PICTURES;
     a = TR(L"Auswählen", L"Select");
     add_tile(rows, &n, ROW_KIND, 1, TR(L"FREIE FAHRT ONLINE", L"ONLINE FREE ROAM"),
@@ -898,6 +954,7 @@ static int open_page(void *pause, int kind) {
   else { g_page = NULL; g_pageKind = PAGE_NONE; }
   ui_release(dialog);
   logf("menu: page %d opened as %ls (%d rows)", kind, uri, n);
+  if (g_page && kind == PAGE_INTRO) WritePrivateProfileStringW(L"menu", L"IntroSeen", INTRO_VERSION, g_ini);
   return g_page != NULL;
 }
 
@@ -1037,6 +1094,7 @@ static void action_a(int row) {
   case ROW_OWN: close_page(PAGE_HOST); break;   // its own page: join, address for friends, on/off, name
   case ROW_HOSTJOIN: join_server(row, -1, g_pickKind == 2); break;
   case ROW_KIND: g_pickKind = sv; g_fromKind = 1; close_page(PAGE_LIST); break;
+  case ROW_INTRO: close_page(PAGE_LIST); break;   // on to the server list (the intro is marked as seen)
   case ROW_CLIP:
     if (!g_clipAddress[0]) break;
     if (server_add(g_clipAddress, NULL) < 0) { say(row, TR(L"Liste ist voll", L"The list is full")); break; }
@@ -1160,7 +1218,7 @@ static void page_update(void *pause) {
     g_page = NULL; g_closeRequested = 0; g_pendingA = g_pendingX = 0;
     if (g_next == PAGE_NONE) g_startOwn = 0;   // left with B: no joining later on its own
     if (g_next == PAGE_NONE) {   // B: one page back (the server tiles go back to F12's first page, if they came from it)
-      if (g_pageKind == PAGE_EDIT || g_pageKind == PAGE_HOST) g_next = PAGE_LIST;
+      if (g_pageKind == PAGE_EDIT || g_pageKind == PAGE_HOST || g_pageKind == PAGE_INTRO) g_next = PAGE_LIST;
       else if (g_pageKind == PAGE_LIST && g_fromKind) { g_next = PAGE_KIND; g_pickKind = 0; }
       else { g_pickKind = 0; g_fromKind = 0; }
       if (g_next != PAGE_NONE) g_nextAt = GetTickCount64();

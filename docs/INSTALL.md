@@ -9,7 +9,7 @@
 ## 2. Install
 
 1. Back up your save first: copy `<Azimuth folder>\data\titles\1A96545B\saves` somewhere.
-2. Unpack `Horizon-Connect-1.3.0.zip`.
+2. Unpack `Horizon-Connect-1.4.0.zip`.
 3. Copy the folder `Horizon Connect` into `<Azimuth folder>\mods\`.
    `mods\Horizon Connect\mod.json` and `mods\Horizon Connect\plugins\` must be directly inside it.
 4. Check your player name – the name next to the round profile icon at the top right of Azimuth's start window.
@@ -23,18 +23,27 @@ progress; the original stays as it was.
 
 ## 3. Open the menu
 
-In free roam, open the pause menu and press **F12** (controller: **View**). HORIZON CONNECT opens with your server list.
+Both ways are in the pause menu:
+
+- the **Social** tab → the game's own tiles **Online Free Roam** or **Online Road Trip**: your servers for that kind
+  of session;
+- **F12** (controller: **View**) in free roam (also online and on a Road Trip): HORIZON CONNECT opens with two tiles,
+  Online Free Roam and Online Road Trip; pick one for your servers.
+
+The first time after updating to 1.4 a page explains what's new; A goes on to your servers.
 
 | Button | |
 |---|---|
-| A | do it (join, open) |
+| A | join, open |
 | B | back |
-| X | edit a server |
-| Y | delete a server (press twice) |
-| Up / Down | choose a row |
+| X | copy a server's address |
+| Y | remove a server from your list (press twice) |
+| Left / Right | choose a tile |
+
+Every server is a tile: in orange how many players are on it, their names below (or *can't be reached*).
 
 With the Azimuth Mapper's default keyboard layout: A = Space or Enter, B = E or Backspace, X = Q, Y = R,
-Up/Down = arrow keys.
+Left/Right = arrow keys.
 
 Don't use F5–F9 for anything with the Azimuth Mapper running: they are its hotkeys. F6 switches its mouse pointer
 mode, in which W and S no longer accelerate or brake; if that happened, press F6 once outside the menu. Another key
@@ -44,28 +53,30 @@ for the menu can be set with `Key=` under `[menu]` in `HorizonConnect.ini`.
 
 1. Ask the host for their address (e.g. on Discord). It looks like `name-something.tun.ply.gg:12345`.
 2. Copy it (Ctrl+C).
-3. In the game: pause menu → F12 → **Add server** → A. The address you copied is already filled in → **Save**.
-   (If it isn't: go to **Address** and press A.)
-4. The server is now at the top of your list; on the right you see whether it is up (`online · 2 players`).
-5. Choose it → A. When *"FREE ROAM SESSION FOUND – press X"* shows at the top, **press X** (within 20 s).
+3. In the game: pause menu → Social → **Online Free Roam** (or **Online Road Trip**). The address you copied is
+   there as a tile of its own, marked *new* → A. It is saved in your list as well.
+   (Or: **Enter an address** → A → **Address** → A pastes it → **Save and join**.)
+4. If *"FREE ROAM SESSION FOUND – press X"* shows at the top, **press X** (within 20 s).
 
-Next time: pause menu → F12 → A → X.
+Next time the server is a tile in your list: A joins.
 
 ## 5. Host
 
 The first time (once):
 
-1. Pause menu → F12 → **Host a server** → **Set up hosting** → A.
+1. Pause menu → Social → **Online Free Roam** → **My server** → A → **Set up** → A.
 2. Your browser opens playit.gg (free; it is how your friends reach you over the internet). Log in or sign up and
    confirm.(**Make sure your account is verified** or the game wont be able to setup a tunnel)
-3. Go back to the game. After a few seconds the page shows **Start the server and join** and your address.
+3. Go back to the game. After a few seconds the page shows **Server on / off**, **Join** and **Address**.
 
 Every time:
 
-1. Pause menu → F12 → **Host a server** → **Start the server and join** → A, then X at *"session found"*.
-2. **Address for friends** → A copies it. Send it to your friends. It stays the same, so they add it
-   only once.
-3. When you are done: **Stop the server** → A, or just close the game.
+1. **My server** → A → **Join** → A (it starts your server if it isn't running), then X at *"session found"*.
+2. **Address** → A copies it. Send it to your friends. It stays the same; when they copy it, your server shows up
+   for them as a tile by itself.
+3. When you are done: **Server on / off** → A, or just close the game.
+
+Your server runs the free roam and a Road Trip at the same time; your friends choose which one to join.
 
 Your game must keep running while you host: your PC *is* the server. There is no central server - your friends
 connect straight to your PC through your playit.gg address, and the session ends when you close the game.
@@ -89,7 +100,18 @@ host needs 1.3.0; everyone should update. Races have their own traffic where the
 **King and Infected** (the Playground games) start the same way. The crown or the infection passes on when cars
 touch. King ends at the time limit the leader picked, Infected when everyone is infected. The host needs 1.2.0.
 
-## 7. Troubleshooting
+## 7. Road Trip
+
+1. Pause menu → Social → **Online Road Trip** → the server → A (your own: **My server** → **Join**).
+2. **Vote** where to go. Once everyone has voted, the vote closes after a few seconds.
+3. **Pick a car** of the destination's class. The server picks classes in which every player has a car.
+4. **Drive there** together. When everyone has arrived (or the time is up) the event starts.
+5. The destination has four events; after the fourth you vote for the next destination.
+
+Players can come and go at any time, and switch between free roam and the Road Trip with the other tile. The host
+needs 1.4.0. With four players or more the trip can pick team events, which haven't been tested yet.
+
+## 8. Troubleshooting
 
 - **"can't be reached"** – the host hasn't started the server, or you have different Horizon Connect versions.
 - **No traffic, or traffic cars snap back when you hit them** – the host needs 1.3.0 for traffic; update too, so
@@ -102,8 +124,11 @@ touch. King ends at the time limit the leader picked, Infected when everyone is 
   must be in the session. Make someone else the leader: pause menu → online player list → the player → *Make
   session leader*.
 - **Started an event and the menu is stuck** – the host has a version before 1.1.0; restart the game, the host updates.
-- **Nothing happens after A / the search never ends** – try again from F12; if that doesn't help, restart the game.
-- **F12 does nothing** – it works only in free roam's pause menu (not in races, the Autoshow, …).
+- **Nothing happens after A / the search never ends** – try again from the menu; if that doesn't help, restart the
+  game.
+- **F12 does nothing** – it works only in free roam's pause menu, also online and on a Road Trip (not in races, the
+  Autoshow, …). The Social tab's Online Free Roam / Online Road Trip tiles open your servers too.
+- **"host needs Horizon Connect 1.4"** on a Road Trip tile – the host has an older version; they update.
 - **The browser doesn't open when hosting** – check whether a window opened behind the game (Alt+Tab).
 - **"Azimuth stopped: activation Windows.Xbox.Media.Capture.ApplicationClipCapture"** – the game tried to record a
   video clip; fixed in 1.2.1, update.
@@ -116,6 +141,6 @@ touch. King ends at the time limit the leader picked, Infected when everyone is 
 - **Reporting a problem** – send `<Azimuth folder>\mods\Horizon Connect\plugins\HorizonConnect.log` (it is written anew at
   every start).
 
-## 8. Uninstall
+## 9. Uninstall
 
 Delete `<Azimuth folder>\mods\Horizon Connect`. Your original save is unchanged.

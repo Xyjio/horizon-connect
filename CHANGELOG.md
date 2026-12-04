@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.4.0
+
+- **Online Road Trips** (ported from FH2MP's road trip, GPL-3.0). Every server now runs a Road Trip next to its
+  free roam, on the same address: vote where to go (the vote closes early once everyone has voted), pick a car of
+  the destination's class, drive there together and race its four events, then vote for the next destination.
+  - The car classes come from everyone's garages: the server picks classes every player has a car in, the same
+    for everyone.
+  - Each event has its own number of laps (a sprint is one lap; the game wrote 3 laps into every event).
+  - Players can come and go between free roam and the Road Trip; the trip starts over when everyone has left.
+- **New menu, as tiles.** The game's own tiles in the pause menu (Social: Online Free Roam, Online Road Trip) now
+  open your servers; F12 still works and now opens in online free roam and on a Road Trip too.
+  - Every server is a tile with the number of players in orange and their names below.
+  - **My server** has a page of its own: Server on/off, Join, Address (A copies it for your friends).
+  - An address you copied (Ctrl+C) shows up as a new tile by itself: A joins and saves it.
+  - On a server tile: A joins, X copies the address, Y removes it from the list (twice).
+- A page of tiles explains what's new the first time the server list opens after updating (once).
+- Fix: the game could stop when a player drove a car from a car pack whose tyres the game has no data for. The
+  crash guard for broken engine data now also checks the drivetrain, the body, the clutch and the tyres (FH2MP).
+- The host needs 1.4.0 for Road Trips; everyone should update for the new menu and the crash fix.
+- Known: with four players or more a Road Trip can pick team events, which haven't been tested yet.
+
 ## 1.3.0
 
 - **Traffic in online free roam**, the same for everyone (ported from FH2MP's traffic manager, GPL-3.0). The host's

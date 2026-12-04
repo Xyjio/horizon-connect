@@ -22,6 +22,11 @@ Found a bug or have a wish? Open an [issue](../../issues).
 
 ## ✅ Done
 
+### 1.4.0
+- **Online Road Trips**: vote, drive there together, four events per destination; classes everyone has cars in.
+- New menu as tiles; the game's own online tiles open your servers; My server has its own page.
+- Fix for a crash with car pack cars whose tyres the game has no data for.
+
 ### 1.3.0
 - **Traffic in online free roam**, the same for everyone (hit a car and it reacts for everyone).
 - The other players' cars no longer stand inside yours on the results and rewards screens.

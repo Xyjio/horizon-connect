@@ -36,6 +36,9 @@ the event load timeout and the grid wait in `server/relay.py` follow its `DropUn
 `plugin/patches.c` its traffic ownership patch (`patch_traffic_request_ownership`); hiding a finished racer's car in
 `server/relay.py` follows its car phasing (`native/internal/game/world.go`); `server/drivatars.py` uses its player
 setup widths (`native/internal/playersetup`) and follows its bot players (`native/internal/game/bots.go`).
+`server/roadtrip.py` and the two sessions of `server/relay.py` (`Hub`) port its road trip and hub
+(`native/internal/game/roadtrip.go`, `netv2.go`, the road trip lap correction `rtFixLaps`); the extra records the
+TorqueLoad guard checks follow its `torque_records_valid`.
 
 ## Shipped in the release package (not in this repository)
 
