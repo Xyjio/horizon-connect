@@ -41,7 +41,7 @@ session on their own PC and the friends join that PC directly - it works much li
   - every server with who is on it (the number of players in orange, their names below)
   - an address you copied (e.g. from Discord) shows up as a tile by itself: A joins and saves it
   - **My server** – set up once, then on/off, join and your address for friends on its own page
-  - the first time after updating, a page explains what's new
+  - the first time after updating, a short guide to click through shows how it works
 - **Hosting over the internet** without port forwarding: the built-in playit.gg agent makes a tunnel; your
   address stays the same, so friends only have to add it once.
 - **Joining starts the game's own *Private Free Roam Online*** (or its Road Trip) – no menu digging.

@@ -30,7 +30,8 @@ Both ways are in the pause menu:
 - **F12** (controller: **View**) in free roam (also online and on a Road Trip): HORIZON CONNECT opens with two tiles,
   Online Free Roam and Online Road Trip; pick one for your servers.
 
-The first time after updating to 1.4 a page explains what's new; A goes on to your servers.
+The first time after updating to 1.4 a short guide shows how the menu works: A next, B back; after the last step
+you get to your servers.
 
 | Button | |
 |---|---|

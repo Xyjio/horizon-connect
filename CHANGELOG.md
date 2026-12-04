@@ -15,7 +15,8 @@
   - **My server** has a page of its own: Server on/off, Join, Address (A copies it for your friends).
   - An address you copied (Ctrl+C) shows up as a new tile by itself: A joins and saves it.
   - On a server tile: A joins, X copies the address, Y removes it from the list (twice).
-- A page of tiles explains what's new the first time the server list opens after updating (once).
+- A short guide to click through (A next, B back) shows how the new menu works, the first time the server list
+  opens after updating (once).
 - Fix: the game could stop when a player drove a car from a car pack whose tyres the game has no data for. The
   crash guard for broken engine data now also checks the drivetrain, the body, the clutch and the tyres (FH2MP).
 - The host needs 1.4.0 for Road Trips; everyone should update for the new menu and the crash fix.
