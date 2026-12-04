@@ -12,7 +12,8 @@
 //    (it is telemetry fh2srv answers with an empty OK anyway).
 //  - TorqueScale: the upgrade torque reader (14105E530) releases three rowsets and stopped the game when one of
 //    them was missing; a missing one gets an empty rowset.
-//  - TorqueLoad: the car preloader (140FCFE70) builds the car's physics from its engine's torque curve; a car whose
+//  - TorqueLoad: the car preloader (140FCFE70) builds the car's physics from its engine's torque curve (and its
+//    drivetrain, body, clutch and tire compound records, since 1.3.1); a car whose
 //    engine, camshaft or curve is missing or unusable (a modified car another player drives) stopped the game. Such
 //    a car is loaded through the game's own unavailable-car path (the stand-in car NUL_Car_00).
 //
@@ -197,7 +198,7 @@ typedef void **(*tl_part_fn)(void **, void **, int, unsigned, unsigned);
 static tl_preload_fn g_tlOrig;
 static tl_ctor_fn g_tlPartsCtor;
 static tl_stock_fn g_tlStock;
-static tl_part_fn g_tlCarPart, g_tlEnginePart;
+static tl_part_fn g_tlCarPart, g_tlEnginePart, g_tlDrivetrainPart;
 typedef struct { const char *why; unsigned detail; } tl_fault;
 
 // A borrowed MSVC 2012 std::string (the game's query methods don't keep or free it).
@@ -229,6 +230,35 @@ static void *tl_part(void *db, tl_part_fn fn, int slot, unsigned owner, unsigned
   return row;
 }
 
+// The other records the physics constructor (141056210) reads without a NULL check (ported from FH2MP's
+// torque_records_valid, GPL-3.0, shim/src/torque_load_guard.inc, 2026-11-18): the drivetrain (slot 1) and car body
+// (slot 2) parts of the car, the clutch (slot 30, owner the drivetrain's DrivetrainID) and the tire compound part
+// (slot 8) with its List_TireCompound row. A car pack car whose tire compound has no row left the tires' data
+// uninitialised and 1412B7FB0 copied its "curves" into a fixed buffer: write access violation at game+0x12E26DD
+// (seen 2026-11-06 and 2026-11-23, both times playing with a friend). Every stock car of the game passes these.
+static int tl_records_valid(void *db, unsigned car, const unsigned parts[45], tl_fault *f) {
+  void *drivetrain = tl_part(db, g_tlCarPart, 1, car, parts[3]), *body = NULL, *clutch = NULL, *tire = NULL, *compound = NULL;
+  int ok = 0;
+  if (tl_rows(drivetrain) <= 0) { f->why = "the car's drivetrain part doesn't exist"; f->detail = parts[3]; goto done; }
+  body = tl_part(db, g_tlCarPart, 2, car, parts[4]);
+  if (tl_rows(body) <= 0) { f->why = "the car's body part doesn't exist"; f->detail = parts[4]; goto done; }
+  clutch = tl_part(db, g_tlDrivetrainPart, 30, tl_uint(drivetrain, "DrivetrainID"), parts[32]);
+  if (tl_rows(clutch) <= 0) { f->why = "the clutch doesn't exist for the car's drivetrain"; f->detail = parts[32]; goto done; }
+  tire = tl_part(db, g_tlCarPart, 8, car, parts[10]);
+  if (tl_rows(tire) <= 0) { f->why = "the car's tire compound part doesn't exist"; f->detail = parts[10]; goto done; }
+  {
+    char sql[96];
+    unsigned compoundId = tl_uint(tire, "TireCompoundID");
+    snprintf(sql, sizeof sql, "SELECT * FROM List_TireCompound WHERE TireCompoundID=%u", compoundId);
+    compound = tl_query(db, sql);
+    ok = tl_rows(compound) > 0;
+    f->why = "the tire compound doesn't exist (List_TireCompound)"; f->detail = compoundId;
+  }
+done:
+  tl_release(compound); tl_release(tire); tl_release(clutch); tl_release(body); tl_release(drivetrain);
+  return ok;
+}
+
 // The same ids and ownership checks as the game's physics constructor (141056210). Electric motors have their own
 // curve. Covers missing/empty/one-sample/oversized ICE curves.
 static int tl_parts_valid(void *db, unsigned car, const unsigned parts[45], tl_fault *f) {
@@ -256,7 +286,7 @@ static int tl_parts_valid(void *db, unsigned car, const unsigned parts[45], tl_f
     f->why = "neither the engine nor an electric motor exists for the car"; f->detail = parts[2];
   }
   tl_release(curve); tl_release(cam); tl_release(engine);
-  return ok;
+  return ok && tl_records_valid(db, car, parts, f);
 }
 
 static void tl_stock_parts(void *db, unsigned car, unsigned parts[45]) {
@@ -323,6 +353,7 @@ static int guard_torque_load(void) {
     { 0x14104D5F0, { 0x44,0x89,0x44,0x24,0x18,0x48,0x89,0x54,0x24,0x10,0x55,0x56,0x57,0x41,0x54,0x41 } },
     { 0x1410482F0, { 0x48,0x8B,0xC4,0x48,0x89,0x50,0x10,0x48,0x89,0x48,0x08,0x55,0x57,0x41,0x55,0x41 } },
     { 0x141048990, { 0x48,0x8B,0xC4,0x48,0x89,0x50,0x10,0x48,0x89,0x48,0x08,0x55,0x57,0x41,0x55,0x41 } },
+    { 0x141048640, { 0x48,0x8B,0xC4,0x48,0x89,0x50,0x10,0x48,0x89,0x48,0x08,0x55,0x57,0x41,0x55,0x41 } },
   };
   static const BYTE pre[16] = { 0x40,0x55,0x53,0x56,0x57,0x41,0x54,0x41,0x56,0x41,0x57,0x48,0x8D,0x6C,0x24,0x80 };
   for (unsigned i = 0; i < sizeof sig / sizeof sig[0]; i++)
@@ -331,6 +362,7 @@ static int guard_torque_load(void) {
   g_tlStock = (tl_stock_fn)(GAME_BASE + 0x104D5F0);
   g_tlCarPart = (tl_part_fn)(GAME_BASE + 0x10482F0);
   g_tlEnginePart = (tl_part_fn)(GAME_BASE + 0x1048990);
+  g_tlDrivetrainPart = (tl_part_fn)(GAME_BASE + 0x1048640);
   return detour(0x140FCFE70, pre, 16, 5, (void *)tl_hook, (void **)&g_tlOrig, "guard TorqueLoad");   // push rbp/rbx/rsi/rdi
 }
 
