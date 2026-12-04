@@ -190,6 +190,7 @@ class Relay:
         self.drivatar_cars = dict(drivatar_cars or {})   # car id -> class: the cars they may drive
         self.bots = []                       # the Drivatars in the current event (Peer with is_bot)
         self.bot_source = None               # the console whose objects and car they copy (the leader)
+        self.garages = {}                    # player id -> cars per class (the Hub's, shared by both sessions)
         self.rt = roadtrip.RoadTrip(self, gamedb) if kind == 'roadtrip' else None
 
     def log(self, text):
@@ -1545,6 +1546,9 @@ class Hub:
     def __init__(self, sock, worlds):
         self.sock, self.worlds = sock, worlds        # kind -> Relay
         self.where = {}                              # address -> kind
+        self.garages = {}                            # player id (text) -> cars per class (FH2C!, for the Road Trip)
+        for w in worlds.values():
+            w.garages = self.garages
 
     @staticmethod
     def lobby_type(data):
@@ -1578,6 +1582,22 @@ class Hub:
             kind = 'freeroam'                        # not a console we know: the free roam session ignores it
         return self.worlds[kind]
 
+    def on_garage(self, body, addr):
+        try:
+            info = json.loads(body.decode('ascii'))
+            (xuid, counts), = info.items()
+            counts = [max(-1, min(9999, int(c))) for c in counts][:8]
+            int(xuid)
+        except Exception:
+            return
+        trip = self.worlds['roadtrip']
+        with trip.mu:
+            if xuid not in self.garages and len(self.garages) >= 256:
+                return
+            if self.garages.get(xuid) != counts:
+                self.garages[xuid] = counts
+                trip.log(f'garage of player {xuid}: cars per class D..X {counts}')
+
     def run(self):
         while True:
             try:
@@ -1606,6 +1626,9 @@ class Hub:
                     self.sock.sendto(b'FH2O!' + json.dumps(info).encode(), addr)
                 except OSError:
                     pass
+                continue
+            if data.startswith(b'FH2C!'):    # a player's DLL, before it joins: the cars in its garage per class
+                self.on_garage(data[5:], addr)
                 continue
             if len(data) > MAX_PACKET:
                 continue

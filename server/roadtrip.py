@@ -84,7 +84,18 @@ def _db(path):
     return sqlite3.connect('file:' + path.replace('\\', '/') + '?mode=ro&immutable=1', uri=True)
 
 
-def pick_candidates(gamedb, players, rng=random):
+def pick_classes(garages, rng=random):
+    """Three car classes (0 D ... 5 S2) for a vote's locations: of the classes the most players have a car in,
+    as many different ones as there are; `garages` holds each known player's cars per class (FH2C!)."""
+    score = [sum(1 for g in garages if len(g) > c and g[c] > 0) for c in range(6)]
+    best = max(score) if garages else 0
+    good = [c for c in range(6) if score[c] == best]
+    if len(good) >= 3:
+        return rng.sample(good, 3)
+    return good + [rng.choice(good) for _ in range(3 - len(good))]
+
+
+def pick_candidates(gamedb, players, rng=random, garages=()):
     """Three locations with four events each (and a class each) for a vote, from AnthemOnlineEvents: events of a
     Road Trip location whose race mode allows this many players, spread over the race modes as FH2MP does."""
     c = _db(gamedb)
@@ -113,7 +124,7 @@ def pick_candidates(gamedb, players, rng=random):
                 if pools[m] and len(picked) < EVENTS_PER_LOCATION:
                     picked.append(pools[m].pop())
         events.append(picked)
-    classes = rng.sample(range(6), 3)
+    classes = pick_classes(list(garages), rng)
     mins = [[int(min_players[e]) for e in evs] for evs in events]
     return {'locs': locs, 'events': events, 'classes': classes, 'mins': mins}
 
@@ -250,9 +261,28 @@ class RoadTrip:
             self.cand = None
             self.log('the game database (gamedbRC.slt) was not found: no events to vote for')
             return
-        self.cand = pick_candidates(self.gamedb, players)
+        self.cand = pick_candidates(self.gamedb, players, garages=self.garages())
         self.pick_players = players
-        self.log(f'vote: locations {self.cand["locs"]}, events {self.cand["events"]}, classes {self.cand["classes"]}')
+        self.log(f'vote: locations {self.cand["locs"]}, events {self.cand["events"]}, classes {self.cand["classes"]} '
+                 f'(garages known: {len(self.garages())}/{players})')
+
+    def garages(self):
+        """Cars per class of the players in the session whose garage is known."""
+        known = getattr(self.r, 'garages', {})
+        return [known[str(p.user)] for p in self.r.peers.values() if p.synced and str(p.user) in known]
+
+    def refit_classes(self):
+        """A player came during the vote and nobody has voted yet: the classes are drawn again so they fit their
+        garage too (the locations and events stay)."""
+        if not self.cand or self.votes:
+            return
+        classes = pick_classes(self.garages())
+        if sorted(classes) == sorted(self.cand['classes']):
+            return
+        self.cand['classes'] = classes
+        self.log(f'vote: classes now {classes} (garages known: {len(self.garages())})')
+        for p in self.started():
+            self.send_selection(p, selection_vars(self.cand, self.counts()))
 
     def host_console(self):
         """The console that configures the events (the one in the session longest)."""
@@ -275,6 +305,8 @@ class RoadTrip:
             elif self.state == VOTE and self.gamedb and not self.votes and len(connected) > self.pick_players \
                     and not any(q is not p for q in self.started()):
                 self.new_candidates(len(connected))     # nobody has seen the vote yet: draw it for more players
+            elif self.state == VOTE:
+                self.refit_classes()
             if p is self.host_console() and p.player_id is not None:
                 # FH2MP: PlayerData var 1 (8-bit index) = 1 on the trip's host console (LobbyPlayer PlayerHost)
                 self.r.send_all(p, [self.r.server_var(p, nerd.PLAYER_ROUTER, p.player_id,
