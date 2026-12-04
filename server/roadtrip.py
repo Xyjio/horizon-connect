@@ -31,6 +31,7 @@ import random
 import sqlite3
 import time
 
+import gameopts
 import nerd
 
 ROUTER = 9
@@ -57,11 +58,13 @@ PREPARE_MS, FINALISE_MS, FIRST_ARRIVED_MS = 120_000, 240_000, 30_000
 DRIVE_MS, DRIVE_MIN_MS, DRIVE_MAX_MS = 180_000, 150_000, 600_000
 DRIVE_SPEED, DRIVE_DETOUR, DRIVE_SLACK_S, REGION_LEG_M = 20.0, 1.5, 45.0, 3500.0
 GARAGE_RECENT_S = 180.0                 # a garage sent this recently counts for the classes (the player is joining)
+JOINING_S = 20.0                        # a garage sent this recently by someone not on the trip yet: on the way in
 INIT_S = 3.0                            # a console gets the trip's state this long after it connected
 CONFIGURE_WAIT_S = 5.0                  # beyond car select: how long the host console may take to configure
 NEXT_DRIVE_AFTER_S, NEXT_CONFIGURE_S = 6.0, 12.0
 DRIVE_WAIT_S = 180.0                    # after the first event: how long to wait for every console to be driving
 EVENTS_PER_LOCATION = 4
+TAG_MODES = {25, 26}                    # RaceModes King and Infection: their options are left as they are
 EXCLUDED_LOCATIONS = {9}                # FH2MP leaves location 9 out of the vote
 # Each location's hub (x, z) in metres, for the time a drive gets (FH2MP rtHubXZ); the festival is at 0, 0.
 HUB_XZ = {3: (-3532.0, -2308.0), 4: (-821.0, -6061.0), 5: (2241.0, -3100.0), 6: (9941.0, -7896.0),
@@ -331,6 +334,8 @@ class RoadTrip:
         if self.pending_drive and now >= self.drive_not_before and (self.configured or now >= self.cfg_deadline):
             self.pending_drive = False
             self.start_drive()
+        if self.state == VOTE:
+            self.check_all_voted()
         if self.end_ms and ms >= self.end_ms:
             if self.state == VOTE:
                 self.finish_vote()
@@ -352,12 +357,31 @@ class RoadTrip:
         counts = self.counts()
         for p in self.started():
             self.send_selection(p, vote_vars(counts))
-        voters = self.started()
-        if voters and all(p.index in self.votes for p in voters):
-            self.end_ms = min(self.end_ms, self.r.now() + ALL_VOTED_MS)
-            self.broadcast(StateEndTime=self.end_ms)
-            self.log('everybody voted: the vote closes shortly')
+        self.check_all_voted()
         return f'-> location {self.cand["locs"][index]}, tally {counts}'
+
+    def joining(self):
+        """Player ids of those on their way into the trip: their garage came in the last few seconds (the menu
+        sends it right before it joins), and they aren't in this session yet."""
+        hub = getattr(self.r, 'hub', None)
+        if hub is None:
+            return set()
+        here = {str(p.user) for p in self.r.peers.values()}
+        now = time.monotonic()
+        return {x for x, at in hub.garage_at.items() if now - at < JOINING_S and x not in here}
+
+    def check_all_voted(self):
+        """Everyone voted: the vote closes shortly. Everyone means every console in the session (also one that
+        hasn't got the vote yet) and nobody on the way in: on 2026-12-04 the host voted a second before the other
+        player's game got the vote, and the vote closed before that player could vote."""
+        if self.state != VOTE or not self.votes or self.end_ms <= self.r.now() + ALL_VOTED_MS:
+            return
+        voters = [p for p in self.r.peers.values() if not p.is_bot]
+        if not voters or any(p.index not in self.votes for p in voters) or self.joining():
+            return
+        self.end_ms = self.r.now() + ALL_VOTED_MS
+        self.broadcast(StateEndTime=self.end_ms)
+        self.log('everybody voted: the vote closes shortly')
 
     def finish_vote(self):
         if not self.cand:
@@ -462,6 +486,8 @@ class RoadTrip:
 
     def next_event(self):
         """After an event: the next one of the destination, or after its fourth a new vote."""
+        if not any(p.synced for p in self.r.peers.values()):
+            return                               # everyone left: the trip already starts over (left)
         if self.winner < 0 or self.idx + 1 >= EVENTS_PER_LOCATION or not self.cand:
             self.new_round()
             return
@@ -490,6 +516,35 @@ class RoadTrip:
         if not [p for p in self.r.peers.values() if p is not peer]:
             self.__init__(self.r, self.gamedb)   # the trip is over: the next one starts afresh
             self.log('nobody left: the next trip starts with a new vote')
+
+    def fix_laps(self, payload):
+        """The host console fills every Road Trip event's GameOptions with the game's default, 3 laps, circuit or
+        sprint (FH2MP rtFixLaps; a sprint's lap counter then reads "n/-"). The event's lap count is in the game
+        database (AnthemOnlineEvents.NumLaps, 1 for a sprint): written with the laps end condition into each
+        GameOptions update. Returns (the update to pass on, the changed values for the host console) or None when
+        nothing changes (no event or database, a tag mode, options that can't be read, or they already say it)."""
+        if not self.gamedb or self.winner < 0 or not self.cand:
+            return None
+        race = self.race()
+        laps, mode = event_info(self.gamedb, race)
+        if laps is None or mode is None or mode in TAG_MODES:
+            return None
+        try:
+            values = gameopts.fields(payload.pos, payload.val)
+        except ValueError as e:
+            self.log(f'the options of event {race} can\'t be read to set its {laps} lap(s) ({e}): passed on as they are')
+            return None
+        want = {gameopts.END_CONDITION_ID: (3, gameopts.END_LAPS), gameopts.NUM_LAPS_ID: (32, laps)}
+        changed = {k: v for k, v in want.items() if values.get(k) != v}
+        if not changed:
+            return None
+        said = [str(values[k][1]) if k in values else 'absent' for k in want]
+        values.update(want)
+        self.log(f'the options of event {race} said end condition {said[0]} and NumLaps {said[1]}; the game '
+                 f'database says {laps} lap(s): set to that with the laps end condition')
+        size, val = gameopts.encode(values)
+        dsize, dval = gameopts.encode(changed)
+        return nerd.BitWriter().bits(val, size), nerd.BitWriter().bits(dval, dsize)
 
     def laps(self):
         """The current event's lap count from the game's database (None: unknown)."""

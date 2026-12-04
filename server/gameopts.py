@@ -9,6 +9,8 @@ import struct
 
 ID_BITS = 10
 MAX_TIME_ID = 420
+END_CONDITION_ID, NUM_LAPS_ID = 418, 419       # EndCondition 3 bits (1: laps), NumLaps u32 (FH2MP)
+END_LAPS = 1
 MAX_TIME_LIMIT = 86400.0
 
 _BUCKET = [-24, 32, 1, 8, 8, 32, 32, 32, 8, 16, 16, 32, 32, 32, 32, 32, 32,

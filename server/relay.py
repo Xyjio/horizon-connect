@@ -1020,15 +1020,29 @@ class Relay:
         if self.lobby_seq.get(key) == o['seq']:
             return '(seen)'
         self.lobby_seq[key] = o['seq']
+        payload, fixed = o['payload'], None
+        if self.rt and key == (LOBBY_ROUTER, 0):
+            fixed = self.rt.fix_laps(payload)       # the event's own lap count, not the game's default 3
+            if fixed:
+                payload = fixed[0]
         log = self.lobby_log.setdefault(key, [])
         if len(log) < 500:
-            log.append(o['payload'])
+            log.append(payload)
         sent = []
         for p in self.peers.values():
             if p is peer or not p.synced:
                 continue
-            self.send_lobby_state(p, key, latest=o['payload'])
+            self.send_lobby_state(p, key, latest=payload)
             sent.append(p.index)
+        if fixed:
+            # the owner's own copy too, as an update after its last one (FH2MP SendGameOptions to the host)
+            okey = (SERVER_OWNER,) + key
+            seq = (peer.out_seq.get(okey, -1) + 1) % 255
+            if (seq - o['seq'] - 1) % 255 >= 0x80:    # behind the owner's own updates: just after its last
+                seq = (o['seq'] + 1) % 255
+            peer.out_seq[okey] = seq
+            self.send_all(peer, [nerd.object_msg(8, key[0], key[1], seq, fixed[1], console_made=True)])
+            return f'-> to {sent}; laps corrected, also to its owner (seq {seq})'
         return f'-> to {sent}'
 
     def send_lobby_state(self, p, key, latest=None):
