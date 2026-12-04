@@ -7,19 +7,17 @@
 // github.com/RokkuDayo/ForzaHorizon2_ExtraOptions); GPL-3.0. This file, and HorizonConnect.dll built with it, are
 // therefore GPL-3.0 as well; see LICENSE-GPL3.txt. Game addresses are for Forza Horizon 2 1.0.0.64.
 //
-// F12 (or View; [menu] Key= picks another key) in the pause menu of the free roam (solo or online) opens HORIZON CONNECT, a page in the style of the game's settings. The
-// texts are German or English, following the game's language (TR()).
+// Two ways in (texts German or English, following the game's language: TR()):
 //
-//   list page   each saved server                          online · N players / can't be reached (pinged)
-//               (or "No servers yet" when there are none)
-//               Add server                                 ›
-//               Host a server                              ›
-//               A: the row's action (a server: its page)   X: edit  Y: delete (twice)  B: back
-//   server page Online Free Roam (N players), Road Trip (N on the trip): A joins
-//   edit page   Address (A pastes the clipboard; filled in by itself when the clipboard holds one),
-//               Name (optional), Save, Cancel, [Delete server]
-//   host page   the first time: Set up hosting (playit.gg's claim page opens in the browser)
-//               then: Start the server and join (-> its server page), Address for friends (A copies it), Stop the server
+//   The game's own online tiles (pause menu, Social: Freie Fahrt Online, Online-Autotour, and the private ones)
+//   open the server list for that kind of session: an address on the clipboard ("New: ..."), My server, the saved
+//   servers - each with who is on it - and "Enter an address". A joins.
+//
+//   F12 (or View; [menu] Key= picks another key) in the free roam's pause menu opens HORIZON CONNECT to manage it:
+//   an address on the clipboard (A saves it), My server (its page: start/stop, join, address for friends, name), the
+//   saved servers (a page each: join free roam / Road Trip, copy the address, rename, delete) and "Add server".
+//
+// Every action is a row (A); B goes back. There are no hidden buttons.
 //
 // Input: the page's own button handler (VideoOptions vtable +0x578) is hooked so A and X are ours (the game's A
 // would accept and close the page); Y arrives through the page's "reset to defaults" slot. The game's list
@@ -99,7 +97,7 @@ static void menu_key_load(void) {
 enum { PAGE_NONE, PAGE_LIST, PAGE_EDIT, PAGE_HOST, PAGE_JOIN, PAGE_SERVER };
 enum { ROW_OWN, ROW_SERVER, ROW_ADD, ROW_HOST, ROW_NAME, ROW_ADDRESS, ROW_SAVE, ROW_CANCEL, ROW_DELETE,
        ROW_STATUS, ROW_HOSTADDR, ROW_HOSTTOGGLE, ROW_OWNNAME, ROW_SETUP, ROW_HOSTJOIN, ROW_EMPTY, ROW_UPDATE, ROW_AGENTGONE, ROW_NEWAGENT,
-       ROW_FREEROAM, ROW_ROADTRIP };
+       ROW_FREEROAM, ROW_ROADTRIP, ROW_CLIP, ROW_HOSTMENU, ROW_COPYADDR, ROW_RENAME, ROW_SRVDELETE };
 
 typedef struct { wchar_t name[64], address[128]; } Server;
 static Server g_servers[MAX_SERVERS];
@@ -115,6 +113,8 @@ static int g_serverPage = -1;   // the server page's server: its index in the li
 // list for that kind of session: 0 none (F12: A on a server opens its page), 1 free roam, 2 Road Trip.
 static int g_pickKind;
 static void fire_transition(void *page, void *id);
+static void clip_text(wchar_t *out, int n);
+static wchar_t g_clipAddress[128];   // an address on the clipboard that isn't in the list yet (the list's "New:" row)
 static int g_rowKind[MAX_ROWS], g_rowServer[MAX_ROWS], g_rows;
 static wchar_t g_value[MAX_ROWS][160];                  // what each row shows on its right
 static void *g_items[MAX_ROWS];                         // ... as the game's text list
@@ -344,7 +344,10 @@ static int write_page(LONG n, const wchar_t *title, const RowSpec *rows, int cou
 // ---- is a server up? (its relay answers "FH2O?" with "FH2O!{players, max}"; relay.py since 0.4) ----------
 
 enum { PING_UNKNOWN, PING_CHECKING, PING_UP, PING_DOWN };
-typedef struct { wchar_t address[128]; volatile LONG state, players, max, roadtrip; } Ping;
+typedef struct {
+  wchar_t address[128]; volatile LONG state, players, max, roadtrip, stage, event;
+  wchar_t names[120], tripNames[120];   // who is in the free roam / on the Road Trip (since 1.4)
+} Ping;
 static Ping g_ping[MAX_SERVERS + 1];      // the list's servers, and [MAX_SERVERS] = this PC's own
 static volatile LONG g_pingBusy;
 static ULONGLONG g_pingAt;
@@ -352,6 +355,26 @@ static ULONGLONG g_pingAt;
 static Ping *ping_for(const wchar_t *address) {
   for (int i = 0; i <= MAX_SERVERS; i++) if (g_ping[i].address[0] && !_wcsicmp(g_ping[i].address, address)) return &g_ping[i];
   return NULL;
+}
+
+// The gamertags of a JSON list of strings "key":["a","b"] (json.dumps with ensure_ascii: \uXXXX escapes), comma-joined.
+static void json_names(const char *buf, const char *key, wchar_t *out, int n) {
+  int k = 0; out[0] = 0;
+  const char *p = strstr(buf, key);
+  if (!p || !(p = strchr(p, '[')) ) return;
+  p++;
+  while (*p && *p != ']' && k < n - 4) {
+    if (*p != '"') { p++; continue; }
+    p++;
+    if (k) { out[k++] = L','; out[k++] = L' '; }
+    while (*p && *p != '"' && k < n - 2) {
+      if (*p == '\\' && p[1] == 'u' && p[2] && p[3] && p[4] && p[5]) { char h[5] = { p[2], p[3], p[4], p[5], 0 }; out[k++] = (wchar_t)strtol(h, NULL, 16); p += 6; }
+      else if (*p == '\\' && p[1]) { out[k++] = (wchar_t)(unsigned char)p[1]; p += 2; }
+      else out[k++] = (wchar_t)(unsigned char)*p++;
+    }
+    if (*p == '"') p++;
+  }
+  out[k] = 0;
 }
 
 static DWORD WINAPI ping_thread(LPVOID unused) {
@@ -377,7 +400,7 @@ static DWORD WINAPI ping_thread(LPVOID unused) {
       fd_set fs; FD_ZERO(&fs); FD_SET(s, &fs);
       struct timeval tv = { 0, (long)((until - now) * 1000) };
       if (select(0, &fs, NULL, NULL, &tv) <= 0) break;
-      char buf[512]; struct sockaddr_in from; int fl = sizeof from;
+      char buf[2048]; struct sockaddr_in from; int fl = sizeof from;
       int n = recvfrom(s, buf, sizeof buf - 1, 0, (struct sockaddr *)&from, &fl);
       if (n < 5 || memcmp(buf, "FH2O!", 5)) continue;
       buf[n] = 0;
@@ -389,6 +412,12 @@ static DWORD WINAPI ping_thread(LPVOID unused) {
         if ((p = strstr(buf, "\"roadtrip\":"))) roadtrip = atoi(p + 11);
         InterlockedExchange(&g_ping[i].players, players); InterlockedExchange(&g_ping[i].max, max);
         InterlockedExchange(&g_ping[i].roadtrip, roadtrip);
+        int stage = -1, event = 0;
+        if ((p = strstr(buf, "\"stage\":"))) stage = atoi(p + 8);
+        if ((p = strstr(buf, "\"event\":"))) event = atoi(p + 8);
+        InterlockedExchange(&g_ping[i].stage, stage); InterlockedExchange(&g_ping[i].event, event);
+        json_names(buf, "\"names\":", g_ping[i].names, 120);
+        json_names(buf, "\"trip\":", g_ping[i].tripNames, 120);
         InterlockedExchange(&g_ping[i].state, PING_UP); answered[i] = 1;
       }
     }
@@ -412,21 +441,42 @@ static void ping_servers(void) {
   if (t) CloseHandle(t); else InterlockedExchange(&g_pingBusy, 0);
 }
 
-static void roadtrip_text(const Ping *p, wchar_t *out, int n) {
-  if (!p || p->state == PING_UNKNOWN || p->state == PING_CHECKING) _snwprintf(out, n, L"%ls", TR(L"wird geprüft …", L"checking…"));
-  else if (p->state == PING_DOWN) _snwprintf(out, n, L"%ls", TR(L"nicht erreichbar", L"can't be reached"));
-  else if (p->roadtrip < 0) _snwprintf(out, n, L"%ls", TR(L"Server zu alt für Road Trips", L"server too old for Road Trips"));
-  else if (p->roadtrip == 0) _snwprintf(out, n, L"%ls", TR(L"A: Road Trip starten", L"A: start a Road Trip"));
-  else if (p->roadtrip == 1) _snwprintf(out, n, L"%ls", TR(L"1 Spieler unterwegs", L"1 player on the trip"));
-  else _snwprintf(out, n, TR(L"%ld Spieler unterwegs", L"%ld players on the trip"), p->roadtrip);
+static int ping_known(const Ping *p, wchar_t *out, int n) {
+  if (!p || p->state == PING_UNKNOWN || p->state == PING_CHECKING) { _snwprintf(out, n, L"%ls", TR(L"wird geprüft …", L"checking…")); return 0; }
+  if (p->state == PING_DOWN) { _snwprintf(out, n, L"%ls", TR(L"nicht erreichbar", L"can't be reached")); return 0; }
+  return 1;
 }
 
+// The Road Trip on a server: who is on it and where they are in the loop.
+static void roadtrip_text(const Ping *p, wchar_t *out, int n) {
+  if (!ping_known(p, out, n)) return;
+  if (p->roadtrip < 0) { _snwprintf(out, n, L"%ls", TR(L"Host braucht Horizon Connect 1.4", L"host needs Horizon Connect 1.4")); return; }
+  if (p->roadtrip == 0) { _snwprintf(out, n, L"%ls", TR(L"keine Autotour · A: neue starten", L"no Road Trip · A: start one")); return; }
+  wchar_t where[64];
+  switch (p->stage) {
+  case 0: case 1: _snwprintf(where, 64, L"%ls", TR(L"Abstimmung", L"voting")); break;
+  case 2: _snwprintf(where, 64, L"%ls", TR(L"Autowahl", L"car select")); break;
+  case 4: case 5: _snwprintf(where, 64, TR(L"Fahrt zu Event %ld", L"driving to event %ld"), p->event); break;
+  case 6: _snwprintf(where, 64, TR(L"Event %ld gleich", L"event %ld soon"), p->event); break;
+  case 7: _snwprintf(where, 64, TR(L"Event %ld läuft", L"event %ld running"), p->event); break;
+  case 8: _snwprintf(where, 64, TR(L"nach Event %ld", L"after event %ld"), p->event); break;
+  default: where[0] = 0;
+  }
+  if (p->tripNames[0]) _snwprintf(out, n, L"%ls%ls%ls", where, where[0] ? L" · " : L"", p->tripNames);
+  else _snwprintf(out, n, TR(L"%ls · %ld Spieler", L"%ls · %ld players"), where, p->roadtrip);
+}
+
+// The free roam on a server: who is in it.
 static void ping_text(const Ping *p, wchar_t *out, int n) {
-  if (!p || p->state == PING_UNKNOWN || p->state == PING_CHECKING) _snwprintf(out, n, L"%ls", TR(L"wird geprüft …", L"checking…"));
-  else if (p->state == PING_DOWN) _snwprintf(out, n, L"%ls", TR(L"nicht erreichbar", L"can't be reached"));
+  if (!ping_known(p, out, n)) return;
+  if (p->players <= 0) _snwprintf(out, n, L"%ls", TR(L"online · noch niemand da", L"online · nobody there yet"));
+  else if (p->names[0]) _snwprintf(out, n, L"%ls", p->names);
   else if (p->players == 1) _snwprintf(out, n, L"%ls", TR(L"online · 1 Spieler", L"online · 1 player"));
   else _snwprintf(out, n, TR(L"online · %ld Spieler", L"online · %ld players"), p->players);
 }
+
+// This PC's own server: off, starting, or who is on it.
+static void own_text(int kind, wchar_t *out, int n);
 
 // ---- what the rows show -------------------------------------------------------------------------------------------
 
@@ -455,15 +505,27 @@ static void row_text(int i, wchar_t *out, int n) {
       else _snwprintf(out, n, L"%ls", TR(L"läuft", L"running"));
     } else _snwprintf(out, n, L"%ls", g_hostState > 0 ? host_state_text() : TR(L"aus", L"off"));
     break;
-  case ROW_OWN: _snwprintf(out, n, L"%ls", g_hostState == 3 ? TR(L"läuft – A: beitreten", L"running – A: join")
-                                         : g_hostState > 0 ? host_state_text() : TR(L"Offline – A: starten", L"Offline – A: start")); break;
+  case ROW_OWN: own_text(g_pickKind, out, n); break;
+  case ROW_HOSTMENU:
+    if (g_agentDeleted && g_hostState <= 0) _snwprintf(out, n, L"%ls", TR(L"Agent gelöscht ›", L"agent deleted ›"));
+    else if (!host_set_up()) _snwprintf(out, n, L"%ls", TR(L"einrichten ›", L"set up ›"));
+    else own_text(1, out, n);
+    break;
+  case ROW_CLIP: _snwprintf(out, n, L"%ls", g_pickKind ? TR(L"A: beitreten und speichern", L"A: join and save") : TR(L"A: speichern", L"A: save")); break;
+  case ROW_COPYADDR: _snwprintf(out, n, L"%ls", g_rowServer[i] >= 0 && g_rowServer[i] < g_serverCount ? g_servers[g_rowServer[i]].address : L"—"); break;
+  case ROW_RENAME: _snwprintf(out, n, L"%ls", g_rowServer[i] >= 0 && g_rowServer[i] < g_serverCount ? g_servers[g_rowServer[i]].name : L"—"); break;
+  case ROW_SRVDELETE: _snwprintf(out, n, L"%ls", g_deleteArmed == g_rowServer[i] ? TR(L"Nochmal A = löschen", L"A again = delete") : L"›"); break;
   case ROW_SERVER:
     if (g_pickKind == 2) roadtrip_text(ping_for(g_servers[g_rowServer[i]].address), out, n);
     else ping_text(ping_for(g_servers[g_rowServer[i]].address), out, n);
     break;
-  case ROW_FREEROAM: ping_text(g_rowServer[i] < 0 ? &g_ping[MAX_SERVERS] : ping_for(g_servers[g_rowServer[i]].address), out, n); break;
-  case ROW_ROADTRIP: roadtrip_text(g_rowServer[i] < 0 ? &g_ping[MAX_SERVERS] : ping_for(g_servers[g_rowServer[i]].address), out, n); break;
-  case ROW_EMPTY: _snwprintf(out, n, L"%ls", TR(L"A: Server hinzufügen", L"A: add a server")); break;
+  case ROW_FREEROAM:
+    if (g_rowServer[i] < 0) own_text(1, out, n); else ping_text(ping_for(g_servers[g_rowServer[i]].address), out, n);
+    break;
+  case ROW_ROADTRIP:
+    if (g_rowServer[i] < 0) own_text(2, out, n); else roadtrip_text(ping_for(g_servers[g_rowServer[i]].address), out, n);
+    break;
+  case ROW_EMPTY: _snwprintf(out, n, L"%ls", TR(L"A: Adresse eingeben", L"A: enter an address")); break;
   case ROW_ADD: case ROW_HOST: case ROW_SAVE: case ROW_CANCEL: _snwprintf(out, n, L"›"); break;
   case ROW_DELETE: _snwprintf(out, n, L"%ls", g_deleteArmed == g_editIndex ? TR(L"Nochmal A = löschen", L"A again = delete") : L"›"); break;
   case ROW_NAME: {
@@ -476,7 +538,8 @@ static void row_text(int i, wchar_t *out, int n) {
   case ROW_ADDRESS: _snwprintf(out, n, L"%ls", g_editAddress[0] ? g_editAddress : TR(L"A: aus Zwischenablage einfügen", L"A: paste from the clipboard")); break;
   case ROW_STATUS: _snwprintf(out, n, L"%ls", host_state_text()); break;
   case ROW_HOSTADDR: _snwprintf(out, n, L"%ls", g_hostAddress[0] ? g_hostAddress : L"—"); break;
-  case ROW_HOSTTOGGLE: _snwprintf(out, n, L"%ls", g_hostState == 3 ? TR(L"A: beenden", L"A: stop") : g_hostState > 0 ? host_state_text() : TR(L"läuft nicht", L"not running")); break;
+  case ROW_HOSTTOGGLE: _snwprintf(out, n, L"%ls", g_hostState == 3 ? TR(L"läuft · A: beenden", L"running · A: stop")
+                                                 : g_hostState > 0 ? host_state_text() : TR(L"aus · A: starten", L"off · A: start")); break;
   case ROW_OWNNAME: _snwprintf(out, n, L"%ls", g_ownName); break;
   case ROW_UPDATE: _snwprintf(out, n, L"%ls",
                               g_updateState == 1 ? TR(L"Wird installiert …", L"Installing…")
@@ -486,6 +549,16 @@ static void row_text(int i, wchar_t *out, int n) {
                             : TR(L"A: jetzt aktualisieren", L"A: update now")); break;
   default: _snwprintf(out, n, L" ");
   }
+}
+
+static void own_text(int kind, wchar_t *out, int n) {
+  if (g_hostState == 3) {
+    const Ping *p = &g_ping[MAX_SERVERS];
+    if (p->state != PING_UP) _snwprintf(out, n, L"%ls", TR(L"läuft", L"running"));
+    else if (kind == 2) roadtrip_text(p, out, n);
+    else ping_text(p, out, n);
+  } else if (g_hostState > 0) _snwprintf(out, n, L"%ls", host_state_text());
+  else _snwprintf(out, n, L"%ls", TR(L"aus · A: starten und beitreten", L"off · A: start and join"));
 }
 
 static void refresh_rows(int notify) {
@@ -617,13 +690,16 @@ static int open_page(void *pause, int kind) {
   RowSpec rows[MAX_ROWS]; int n = 0;
   const wchar_t *title = L"HORIZON CONNECT", *a = TR(L"Auswählen", L"Select"), *x = NULL, *y = NULL;
   wchar_t text[700];
+  const wchar_t *joinHint = TR(L"Beitreten geht auch direkt im Pausemenü: Social → Freie Fahrt Online oder Online-Autotour.",
+                              L"You can also join straight from the pause menu: Social → Online Free Roam or Online Road Trip.");
   if (kind == PAGE_LIST) {
     servers_load();
+    g_pingAt = 0; ping_servers();
     if (g_pickKind) {
       title = g_pickKind == 2 ? TR(L"ONLINE-AUTOTOUR · SERVER WÄHLEN", L"ONLINE ROAD TRIP · PICK A SERVER")
                               : TR(L"FREIE FAHRT ONLINE · SERVER WÄHLEN", L"ONLINE FREE ROAM · PICK A SERVER");
       a = TR(L"Beitreten", L"Join");
-    }
+    } else a = TR(L"Öffnen", L"Open");
     if (g_newVersion[0]) {
       wchar_t label[96];
       _snwprintf(label, 96, TR(L"Neue Version %hs verfügbar", L"New version %hs available"), g_newVersion);
@@ -631,37 +707,62 @@ static int open_page(void *pause, int kind) {
                                L"Horizon Connect %hs is out (you have " HC_VERSION_W L"). A downloads and installs it, then A restarts the game. Your settings and servers stay."), g_newVersion);
       add_row(rows, &n, ROW_UPDATE, -1, label, text);
     }
-    g_pingAt = 0; ping_servers();
-    if (g_pickKind && host_set_up() && !g_agentDeleted) {
-      wchar_t label[96];
-      _snwprintf(label, 96, TR(L"Mein Server (%ls)", L"My server (%ls)"), g_ownName);
-      add_row(rows, &n, ROW_OWN, -1, label,
-              TR(L"Dein eigener Server auf diesem PC. A startet ihn (falls er nicht läuft) und du trittst bei; deine Freunde kommen über deine Adresse dazu.",
-                 L"Your own server on this PC. A starts it (unless it runs) and you join; your friends come in through your address."));
+    // an address on the clipboard that isn't listed yet (a friend sent it): one A joins / saves it
+    {
+      wchar_t t[128], host[256]; int port;
+      clip_text(t, 128); g_clipAddress[0] = 0;
+      if (t[0] && parse_address(t, host, 256, &port)) {
+        _snwprintf(g_clipAddress, 128, L"%ls:%d", host, port);
+        int known = g_hostAddress[0] && !_wcsicmp(g_clipAddress, g_hostAddress);
+        for (int i = 0; i < g_serverCount; i++) if (!_wcsicmp(g_servers[i].address, g_clipAddress)) known = 1;
+        if (known) g_clipAddress[0] = 0;
+      }
+      if (g_clipAddress[0]) {
+        wchar_t label[96]; _snwprintf(label, 96, TR(L"Neu: %ls", L"New: %ls"), g_clipAddress);
+        _snwprintf(text, 700, TR(L"Diese Adresse liegt in deiner Zwischenablage (z. B. aus Discord kopiert). %ls",
+                                 L"This address is on your clipboard (copied from Discord, say). %ls"),
+                   g_pickKind ? TR(L"A: dem Server beitreten; er wird dabei in deiner Liste gespeichert.", L"A: join the server; it is saved in your list too.")
+                              : TR(L"A: in deiner Liste speichern.", L"A: save it in your list."));
+        add_row(rows, &n, ROW_CLIP, -1, label, text);
+      }
+    }
+    if (g_pickKind) {
+      if (host_set_up() && !g_agentDeleted) {
+        wchar_t label[96]; _snwprintf(label, 96, TR(L"Mein Server · %ls", L"My server · %ls"), g_ownName);
+        add_row(rows, &n, ROW_OWN, -1, label,
+                TR(L"Dein eigener Server auf diesem PC. A startet ihn (falls er nicht läuft) und du trittst bei. Deine Freunde kommen über deine Adresse dazu (F12 → Mein Server → Adresse für Freunde).",
+                   L"Your own server on this PC. A starts it (unless it runs) and you join. Your friends come in through your address (F12 → My server → Address for friends)."));
+      }
+    } else {
+      wchar_t label[96]; _snwprintf(label, 96, TR(L"Mein Server · %ls", L"My server · %ls"), g_ownName);
+      add_row(rows, &n, ROW_HOSTMENU, -1, host_set_up() ? label : TR(L"Selbst hosten", L"Host your own"),
+              host_set_up() ? TR(L"Deinen Server starten oder beenden, beitreten, die Adresse für deine Freunde kopieren.",
+                                 L"Start or stop your server, join it, copy the address for your friends.")
+                            : TR(L"Einen eigenen Server einrichten, damit deine Freunde zu dir kommen können (einmalig, kostenlos über playit.gg).",
+                                 L"Set up your own server so your friends can come to you (once, free through playit.gg)."));
     }
     for (int i = 0; i < g_serverCount; i++) {
       if (g_pickKind)
-        _snwprintf(text, 700, TR(L"Adresse: %ls\nA: %ls beitreten   X: bearbeiten   Y: löschen",
-                                 L"Address: %ls\nA: join %ls   X: edit   Y: delete"), g_servers[i].address,
+        _snwprintf(text, 700, TR(L"%ls\nA: %ls beitreten.", L"%ls\nA: join %ls."), g_servers[i].address,
                    g_pickKind == 2 ? TR(L"der Online-Autotour", L"the online Road Trip") : TR(L"der freien Fahrt", L"the free roam"));
       else
-        _snwprintf(text, 700, TR(L"Adresse: %ls\nA: Freie Fahrt oder Autotour wählen   X: bearbeiten   Y: löschen",
-                                 L"Address: %ls\nA: pick free roam or Road Trip   X: edit   Y: delete"), g_servers[i].address);
+        _snwprintf(text, 700, TR(L"%ls\nA: Beitreten, Adresse kopieren, umbenennen oder löschen. %ls", L"%ls\nA: join, copy the address, rename or delete. %ls"),
+                   g_servers[i].address, joinHint);
       add_row(rows, &n, ROW_SERVER, i, g_servers[i].name, text);
     }
-    if (!g_serverCount)
-      add_row(rows, &n, ROW_EMPTY, -1, TR(L"Noch keine Server", L"No servers yet"),
-              TR(L"Hier stehen die Server deiner Freunde. Lass dir die Adresse vom Host schicken (z. B. über Discord) und füge sie mit „Server hinzufügen“ ein – oder hoste selbst.",
-                 L"Your friends' servers appear here. Ask the host for the address (e.g. on Discord) and add it with \"Add server\" – or host one yourself."));
-    add_row(rows, &n, ROW_ADD, -1, TR(L"Server hinzufügen", L"Add server"),
-            TR(L"Tipp: Kopiere die Adresse vom Host zuerst (Strg+C, z. B. in Discord) – sie wird dann automatisch eingetragen.",
-               L"Tip: copy the host's address first (Ctrl+C, e.g. in Discord) – it is then filled in for you."));
-    add_row(rows, &n, ROW_HOST, -1, TR(L"Server hosten", L"Host a server"),
-            TR(L"Deinen eigenen Server starten und Freunde einladen. Beim ersten Mal wird er einmalig eingerichtet.",
-               L"Start your own server and invite friends. The first time it is set up once."));
-    x = TR(L"Bearbeiten", L"Edit"); y = TR(L"Löschen", L"Delete");
+    if (!g_serverCount && !g_clipAddress[0])
+      add_row(rows, &n, ROW_EMPTY, -1, TR(L"Noch keine Server von Freunden", L"No friends' servers yet"),
+              TR(L"So kommst du zu einem Freund: Lass dir seine Adresse schicken (z. B. in Discord), kopiere sie mit Strg+C und öffne dieses Menü wieder. Sie steht dann ganz oben – ein A genügt.",
+                 L"To join a friend: get their address (in Discord, say), copy it with Ctrl+C and open this menu again. It then shows at the top – one A is enough."));
+    if (g_pickKind && !host_set_up())
+      add_row(rows, &n, ROW_HOSTMENU, -1, TR(L"Selbst hosten", L"Host your own"),
+              TR(L"Einen eigenen Server einrichten, damit deine Freunde zu dir kommen können (einmalig, kostenlos über playit.gg).",
+                 L"Set up your own server so your friends can come to you (once, free through playit.gg)."));
+    add_row(rows, &n, ROW_ADD, -1, TR(L"Adresse eingeben", L"Enter an address"),
+            TR(L"Eine Server-Adresse von Hand eintragen. Einfacher: die Adresse kopieren (Strg+C) – sie erscheint dann von selbst ganz oben.",
+               L"Enter a server address by hand. Easier: copy the address (Ctrl+C) – it then shows at the top by itself."));
   } else if (kind == PAGE_EDIT) {
-    title = g_editIndex < 0 ? TR(L"SERVER HINZUFÜGEN", L"ADD SERVER") : TR(L"SERVER BEARBEITEN", L"EDIT SERVER");
+    title = TR(L"ADRESSE EINGEBEN", L"ENTER AN ADDRESS");
     add_row(rows, &n, ROW_ADDRESS, -1, TR(L"Adresse", L"Address"),
             TR(L"Die Adresse vom Host, z. B. name.ply.gg:12345. Kopiere sie (Strg+C) und drücke hier A, um sie einzufügen.",
                L"The host's address, e.g. name.ply.gg:12345. Copy it (Ctrl+C) and press A here to paste it."));
@@ -669,24 +770,27 @@ static int open_page(void *pause, int kind) {
             TR(L"Wie der Server in deiner Liste heißt. Ohne eigenen Namen wird der erste Teil der Adresse genommen. A: kopierten Text als Namen übernehmen.",
                L"What the server is called in your list. Without a name the first part of the address is used. A: use the copied text as the name."));
     add_row(rows, &n, ROW_SAVE, -1, TR(L"Speichern", L"Save"), TR(L"Den Server oben in deine Liste übernehmen.", L"Put the server at the top of your list."));
-    add_row(rows, &n, ROW_CANCEL, -1, TR(L"Abbrechen", L"Cancel"), TR(L"Ohne Änderungen zurück zur Liste.", L"Back to the list without changes."));
-    if (g_editIndex >= 0) add_row(rows, &n, ROW_DELETE, -1, TR(L"Server löschen", L"Delete server"), TR(L"Den Server aus der Liste entfernen (zweimal A).", L"Remove the server from the list (A twice)."));
   } else if (kind == PAGE_SERVER) {
-    if (g_serverPage >= 0) servers_load();
-    if (g_serverPage >= g_serverCount) g_serverPage = -1;
-    const wchar_t *name = g_serverPage >= 0 ? g_servers[g_serverPage].name : g_ownName;
+    servers_load();
+    if (g_serverPage < 0 || g_serverPage >= g_serverCount) return 0;
     static wchar_t heading[80];
-    _snwprintf(heading, 80, L"%ls", name); for (wchar_t *c = heading; *c; c++) *c = towupper(*c);
+    _snwprintf(heading, 80, L"%ls", g_servers[g_serverPage].name); for (wchar_t *c = heading; *c; c++) *c = towupper(*c);
     title = heading;
     g_pingAt = 0; ping_servers();
-    add_row(rows, &n, ROW_FREEROAM, g_serverPage, TR(L"Freie Fahrt Online", L"Online Free Roam"),
-            TR(L"A: der freien Fahrt auf diesem Server beitreten. Der Sitzungsleiter (Stern) startet dort Rennen, King und Infected.",
-               L"A: join the free roam on this server. The session leader (star) starts races, King and Infected there."));
-    add_row(rows, &n, ROW_ROADTRIP, g_serverPage, TR(L"Online-Autotour", L"Online Road Trip"),
-            TR(L"A: dem Road Trip auf diesem Server beitreten (läuft keiner, beginnt einer). Ihr stimmt ab, wohin es geht, fahrt zusammen hin und fahrt dort vier Events. Die Fahrzeugklasse passt zu euren Garagen.",
-               L"A: join the Road Trip on this server (or begin one). You vote where to go, drive there together and race four events. The car class fits your garages."));
+    add_row(rows, &n, ROW_FREEROAM, g_serverPage, TR(L"Freie Fahrt Online beitreten", L"Join Online Free Roam"),
+            TR(L"Die freie Fahrt auf diesem Server; rechts steht, wer da ist. Der Sitzungsleiter (Stern) startet dort Rennen, King und Infected.",
+               L"The free roam on this server; who is there shows on the right. The session leader (star) starts races, King and Infected there."));
+    add_row(rows, &n, ROW_ROADTRIP, g_serverPage, TR(L"Online-Autotour beitreten", L"Join Online Road Trip"),
+            TR(L"Die Autotour auf diesem Server (läuft keine, beginnt eine): abstimmen, wohin es geht, zusammen hinfahren, vier Events fahren. Die Fahrzeugklasse passt zu euren Garagen.",
+               L"The Road Trip on this server (or a new one): vote where to go, drive there together, race four events. The car class fits your garages."));
+    add_row(rows, &n, ROW_COPYADDR, g_serverPage, TR(L"Adresse kopieren", L"Copy the address"),
+            TR(L"A: die Adresse in die Zwischenablage kopieren, um sie anderen zu schicken.", L"A: copy the address to send it to others."));
+    add_row(rows, &n, ROW_RENAME, g_serverPage, TR(L"Name", L"Name"),
+            TR(L"A: den kopierten Text (Strg+C) als neuen Namen übernehmen.", L"A: use the copied text (Ctrl+C) as the new name."));
+    add_row(rows, &n, ROW_SRVDELETE, g_serverPage, TR(L"Server löschen", L"Delete server"),
+            TR(L"Den Server aus deiner Liste entfernen (zweimal A).", L"Remove the server from your list (A twice)."));
   } else if (kind == PAGE_HOST) {
-    title = TR(L"SERVER HOSTEN", L"HOST A SERVER");
+    title = TR(L"MEIN SERVER", L"MY SERVER");
     g_hostPageSetUp = host_set_up() && !g_agentDeleted;
     if (g_agentDeleted && g_hostState <= 0) {
       add_row(rows, &n, ROW_AGENTGONE, -1, TR(L"Agent gelöscht", L"Agent deleted"),
@@ -701,15 +805,20 @@ static int open_page(void *pause, int kind) {
                  L"Once: press A. Your browser opens playit.gg (free, so friends can reach you over the internet). Log in or sign up there and confirm, then come back with Alt+Tab. Start and your address then appear here."));
     } else {
       g_pingAt = 0; ping_servers();
-      add_row(rows, &n, ROW_HOSTJOIN, -1, TR(L"Server starten und beitreten", L"Start the server and join"),
-              TR(L"A: deinen Server starten (falls er noch nicht läuft), dann Online Free Roam oder Road Trip wählen.",
-                 L"A: start your server (unless it runs), then pick Online Free Roam or Road Trip."));
+      add_row(rows, &n, ROW_HOSTTOGGLE, -1, TR(L"Server", L"Server"),
+              TR(L"A: deinen Server starten oder beenden. Er läuft, bis du ihn beendest oder das Spiel schließt; deine Freunde können jederzeit dazukommen.",
+                 L"A: start or stop your server. It runs until you stop it or close the game; your friends can come in any time."));
+      add_row(rows, &n, ROW_FREEROAM, -1, TR(L"Freie Fahrt Online beitreten", L"Join Online Free Roam"),
+              TR(L"A: die freie Fahrt auf deinem Server (startet ihn, falls nötig). Du bist dort Sitzungsleiter und startest die Events.",
+                 L"A: the free roam on your server (starts it if needed). You are the session leader there and start the events."));
+      add_row(rows, &n, ROW_ROADTRIP, -1, TR(L"Online-Autotour beitreten", L"Join Online Road Trip"),
+              TR(L"A: eine Autotour auf deinem Server (startet ihn, falls nötig). Sie läuft neben der freien Fahrt; deine Freunde wählen „Online-Autotour“ und deinen Server.",
+                 L"A: a Road Trip on your server (starts it if needed). It runs next to the free roam; your friends pick \"Online Road Trip\" and your server."));
       add_row(rows, &n, ROW_HOSTADDR, -1, TR(L"Adresse für Freunde", L"Address for friends"),
-              TR(L"Schick diese Adresse deinen Freunden (z. B. über Discord); sie fügen sie bei „Server hinzufügen“ ein. A: kopieren.",
-                 L"Send this address to your friends (e.g. on Discord); they add it under \"Add server\". A: copy it."));
-      add_row(rows, &n, ROW_HOSTTOGGLE, -1, TR(L"Server beenden", L"Stop the server"),
-              TR(L"A: deinen Server beenden – deine Freunde können dann nicht mehr beitreten. Er endet auch, wenn du das Spiel schließt.",
-                 L"A: stop your server – your friends can't join any more. It also stops when you close the game."));
+              TR(L"A: kopieren und deinen Freunden schicken (z. B. in Discord). Sie kopieren sie dort und finden sie dann ganz oben in ihrer Serverliste.",
+                 L"A: copy it and send it to your friends (in Discord, say). They copy it there and then find it at the top of their server list."));
+      add_row(rows, &n, ROW_OWNNAME, -1, TR(L"Name deines Servers", L"Your server's name"),
+              TR(L"A: den kopierten Text (Strg+C) als Namen übernehmen.", L"A: use the copied text (Ctrl+C) as the name."));
     }
   }
   g_rows = n;
@@ -825,9 +934,8 @@ static void join_address(const wchar_t *address, int roadtrip) {
 static void join_server(int row, int server, int trip) {
   if (trip && !g_canStartRoadTrip) { say(row, TR(L"Mit dieser Spielversion nicht möglich", L"Not possible with this game version")); return; }
   if (server < 0) {
-    if (g_hostState != 3) { say(row, TR(L"Server läuft nicht", L"The server isn't running")); return; }
-    garage_send(NULL);
-    join_address(NULL, trip);
+    if (g_hostState == 3) { garage_send(NULL); join_address(NULL, trip); }
+    else if (g_hostState <= 0) { g_startOwn = trip ? 2 : 1; online_host(); }   // joins once it runs (page_update)
     return;
   }
   Server *s = &g_servers[server];
@@ -840,29 +948,46 @@ static void join_server(int row, int server, int trip) {
   join_address(address, trip);
 }
 
-// This PC's own server is up: join it for the kind picked with the game's tile, or show its page (free roam / Road Trip).
-static void own_ready(void) {
-  if (g_pickKind) { garage_send(NULL); join_address(NULL, g_pickKind == 2); return; }
-  g_serverPage = -1; close_page(PAGE_SERVER);
+static int server_add(const wchar_t *address, const wchar_t *name) {
+  wchar_t host[256]; int port;
+  if (!parse_address(address, host, 256, &port)) return -1;
+  servers_load();
+  int index = -1;
+  for (int i = 0; i < g_serverCount; i++) if (!_wcsicmp(g_servers[i].address, address)) index = i;
+  if (index < 0) {
+    if (g_serverCount == MAX_SERVERS) return -1;
+    index = g_serverCount++;
+    wchar_t n[64];
+    if (name && name[0]) wcsncpy(n, name, 63); else { wcsncpy(n, host, 63); wchar_t *dot = wcschr(n, L'.'); if (dot && dot != n) *dot = 0; }
+    n[63] = 0;
+    wcscpy(g_servers[index].name, n);
+    wcsncpy(g_servers[index].address, address, 127); g_servers[index].address[127] = 0;
+  } else if (name && name[0]) { wcsncpy(g_servers[index].name, name, 63); g_servers[index].name[63] = 0; }
+  servers_save();
+  logf("menu: server saved (%ls, %ls)", g_servers[index].name, g_servers[index].address);
+  server_to_front(address);
+  return 0;
 }
 
 static void action_a(int row) {
   if (row < 0) return;
+  int sv = g_rowServer[row];
   switch (g_rowKind[row]) {
   case ROW_SETUP: if (g_hostState <= 0) online_host(); break;
   case ROW_NEWAGENT: online_new_agent(); break;
-  case ROW_HOSTJOIN:
-  case ROW_OWN:
-    if (g_hostState == 3) { own_ready(); break; }
-    if (g_hostState <= 0) { g_startOwn = 1; online_host(); }
+  case ROW_HOSTMENU: close_page(PAGE_HOST); break;
+  case ROW_OWN: join_server(row, -1, g_pickKind == 2); break;
+  case ROW_CLIP:
+    if (!g_clipAddress[0]) break;
+    if (server_add(g_clipAddress, NULL) < 0) { say(row, TR(L"Liste ist voll", L"The list is full")); break; }
+    if (g_pickKind) join_server(row, 0, g_pickKind == 2); else close_page(PAGE_LIST);
     break;
   case ROW_SERVER:
-    if (g_pickKind) { join_server(row, g_rowServer[row], g_pickKind == 2); break; }
-    g_serverPage = g_rowServer[row]; close_page(PAGE_SERVER); break;
+    if (g_pickKind) { join_server(row, sv, g_pickKind == 2); break; }
+    g_serverPage = sv; close_page(PAGE_SERVER); break;
   case ROW_FREEROAM:
-  case ROW_ROADTRIP: join_server(row, g_rowServer[row], g_rowKind[row] == ROW_ROADTRIP); break;
+  case ROW_ROADTRIP: join_server(row, sv, g_rowKind[row] == ROW_ROADTRIP); break;
   case ROW_ADD: case ROW_EMPTY: open_add(); break;
-  case ROW_HOST: close_page(PAGE_HOST); break;
   case ROW_UPDATE:
     if (g_updateState < 0) { ShellExecuteW(NULL, L"open", g_newUrl, NULL, NULL, SW_SHOWNORMAL); say(row, TR(L"Im Browser geöffnet (Alt+Tab)", L"Opened in your browser (Alt+Tab)")); }
     else if (g_updateState == 0) update_install();
@@ -880,65 +1005,42 @@ static void action_a(int row) {
     wchar_t host[256]; int port;
     int at = -1; for (int i = 0; i < g_rows; i++) if (g_rowKind[i] == ROW_ADDRESS) at = i;
     if (!g_editAddress[0] || !parse_address(g_editAddress, host, 256, &port)) { say(at, TR(L"Erst eine Adresse einfügen", L"Paste an address first")); break; }
-    servers_load();
-    int index = g_editIndex >= 0 && g_editIndex < g_serverCount ? g_editIndex : -1;
-    if (index < 0) for (int i = 0; i < g_serverCount; i++) if (!_wcsicmp(g_servers[i].address, g_editAddress)) index = i;   // already listed
-    if (index < 0) {
-      if (g_serverCount == MAX_SERVERS) { say(row, TR(L"Liste ist voll", L"The list is full")); break; }
-      index = g_serverCount++;
-    }
-    wchar_t name[64];
-    if (g_editName[0]) wcscpy(name, g_editName);
-    else { wcsncpy(name, host, 63); name[63] = 0; wchar_t *dot = wcschr(name, L'.'); if (dot && dot != name) *dot = 0; }
-    wcsncpy(g_servers[index].name, name, 63); g_servers[index].name[63] = 0;
-    wcsncpy(g_servers[index].address, g_editAddress, 127); g_servers[index].address[127] = 0;
-    servers_save();
-    logf("menu: server %d saved (%ls, %ls)", index, g_servers[index].name, g_servers[index].address);
-    server_to_front(g_editAddress);
+    if (server_add(g_editAddress, g_editName) < 0) { say(row, TR(L"Liste ist voll", L"The list is full")); break; }
     close_page(PAGE_LIST);
     break;
   }
-  case ROW_CANCEL: close_page(PAGE_LIST); break;
-  case ROW_DELETE:
-    if (g_deleteArmed != g_editIndex) { g_deleteArmed = g_editIndex; break; }
+  case ROW_COPYADDR:
+    if (sv >= 0 && sv < g_serverCount && clipboard_set(g_servers[sv].address)) say(row, TR(L"kopiert", L"copied"));
+    break;
+  case ROW_RENAME: {
+    wchar_t t[64]; clip_text(t, 41);
+    if (!t[0]) { say(row, TR(L"Erst einen Namen kopieren (Strg+C)", L"Copy a name first (Ctrl+C)")); break; }
+    if (sv >= 0 && sv < g_serverCount) { wcscpy(g_servers[sv].name, t); servers_save(); close_page(PAGE_SERVER); }
+    break;
+  }
+  case ROW_SRVDELETE:
+    if (g_deleteArmed != sv) { g_deleteArmed = sv; break; }
     servers_load();
-    if (g_editIndex >= 0 && g_editIndex < g_serverCount) {
-      logf("menu: server %d deleted (%ls)", g_editIndex, g_servers[g_editIndex].address);
-      memmove(&g_servers[g_editIndex], &g_servers[g_editIndex + 1], sizeof g_servers[0] * (size_t)(g_serverCount - g_editIndex - 1));
+    if (sv >= 0 && sv < g_serverCount) {
+      logf("menu: server %d deleted (%ls)", sv, g_servers[sv].address);
+      memmove(&g_servers[sv], &g_servers[sv + 1], sizeof g_servers[0] * (size_t)(g_serverCount - sv - 1));
       g_serverCount--; servers_save();
     }
     close_page(PAGE_LIST);
     break;
   case ROW_HOSTTOGGLE:
     if (g_hostState == 3) { online_unhost(); say(row, TR(L"beendet", L"stopped")); }
+    else if (g_hostState <= 0) { g_startOwn = 3; online_host(); }
     break;
   case ROW_HOSTADDR:
-    if (g_hostAddress[0] && clipboard_set(g_hostAddress)) say(row, TR(L"kopiert – mit Strg+V verschicken", L"copied – send it with Ctrl+V"));
+    if (g_hostAddress[0] && clipboard_set(g_hostAddress)) say(row, TR(L"kopiert – jetzt deinen Freunden schicken", L"copied – now send it to your friends"));
     break;
-  case ROW_OWNNAME: { wchar_t t[64]; clip_text(t, 41); if (t[0]) { wcscpy(g_ownName, t); servers_save(); } else say(row, TR(L"Zwischenablage ist leer", L"Clipboard is empty")); break; }
+  case ROW_OWNNAME: { wchar_t t[64]; clip_text(t, 41); if (t[0]) { wcscpy(g_ownName, t); servers_save(); } else say(row, TR(L"Erst einen Namen kopieren (Strg+C)", L"Copy a name first (Ctrl+C)")); break; }
   }
 }
 
-static void action_x(int row) {   // edit
-  if (row < 0 || g_pageKind != PAGE_LIST) return;
-  if (g_rowKind[row] != ROW_SERVER) return;
-  g_editIndex = g_rowServer[row];
-  wcscpy(g_editName, g_servers[g_editIndex].name); wcscpy(g_editAddress, g_servers[g_editIndex].address);
-  close_page(PAGE_EDIT);
-}
-
-static void action_y(int row) {   // delete (asks once more)
-  if (row < 0 || g_pageKind != PAGE_LIST || g_rowKind[row] != ROW_SERVER) return;
-  int i = g_rowServer[row];
-  if (g_deleteArmed != i) { g_deleteArmed = i; say(row, TR(L"Nochmal Y = löschen", L"Y again = delete")); return; }
-  servers_load();
-  if (i < g_serverCount) {
-    logf("menu: server %d deleted (%ls)", i, g_servers[i].address);
-    memmove(&g_servers[i], &g_servers[i + 1], sizeof g_servers[0] * (size_t)(g_serverCount - i - 1));
-    g_serverCount--; servers_save();
-  }
-  close_page(PAGE_LIST);
-}
+static void action_x(int row) { (void)row; }   // no hidden buttons: every action is a row
+static void action_y(int row) { (void)row; }
 
 // ---- hooks --------------------------------------------------------------------------------------------------------
 
@@ -973,9 +1075,7 @@ static void page_update(void *pause) {
     g_page = NULL; g_closeRequested = 0; g_pendingA = g_pendingX = 0;
     if (g_next == PAGE_NONE) g_startOwn = 0;   // left with B: no joining later on its own
     if (g_next == PAGE_NONE && g_pageKind == PAGE_LIST) g_pickKind = 0;   // the tile's pick is over
-    if (g_next == PAGE_NONE && g_pageKind != PAGE_LIST) {   // B on a sub-page: back to the list (the own server's page: the host page)
-      g_next = g_pageKind == PAGE_SERVER && g_serverPage < 0 ? PAGE_HOST : PAGE_LIST; g_nextAt = GetTickCount64();
-    }
+    if (g_next == PAGE_NONE && g_pageKind != PAGE_LIST) { g_next = PAGE_LIST; g_nextAt = GetTickCount64(); }   // B on a sub-page: back to the list
     g_pageKind = PAGE_NONE;
     return;
   }
@@ -986,7 +1086,10 @@ static void page_update(void *pause) {
   }
   if (g_pendingA) { g_pendingA = 0; logf("menu: A on row %d", g_cursor); action_a(g_cursor); }
   if (g_pendingX) { g_pendingX = 0; logf("menu: X on row %d", g_cursor); action_x(g_cursor); }
-  if (g_page && g_startOwn && g_hostState == 3) { g_startOwn = 0; own_ready(); }
+  if (g_page && g_startOwn && g_hostState == 3) {   // our server is up: join it as asked (3: only started)
+    int k = g_startOwn; g_startOwn = 0;
+    if (k == 1 || k == 2) { garage_send(NULL); join_address(NULL, k == 2); }
+  }
   // the host page right after the first setup: show Start and the address
   if (g_page && g_pageKind == PAGE_HOST && !g_hostPageSetUp && host_set_up() && !g_agentDeleted && !g_closeRequested) close_page(PAGE_HOST);
   // the agent turned out to be deleted while the page showed Start: show "Agent deleted" / "Set up a new one"

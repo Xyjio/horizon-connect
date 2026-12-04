@@ -56,6 +56,7 @@ VOTE_MS, ALL_VOTED_MS, CAR_SELECT_MS, ALL_PICKED_MS = 60_000, 10_000, 30_000, 3_
 PREPARE_MS, FINALISE_MS, FIRST_ARRIVED_MS = 120_000, 240_000, 30_000
 DRIVE_MS, DRIVE_MIN_MS, DRIVE_MAX_MS = 180_000, 150_000, 600_000
 DRIVE_SPEED, DRIVE_DETOUR, DRIVE_SLACK_S, REGION_LEG_M = 20.0, 1.5, 45.0, 3500.0
+GARAGE_RECENT_S = 180.0                 # a garage sent this recently counts for the classes (the player is joining)
 INIT_S = 3.0                            # a console gets the trip's state this long after it connected
 CONFIGURE_WAIT_S = 5.0                  # beyond car select: how long the host console may take to configure
 NEXT_DRIVE_AFTER_S, NEXT_CONFIGURE_S = 6.0, 12.0
@@ -87,9 +88,15 @@ def _db(path):
 def pick_classes(garages, rng=random):
     """Three car classes (0 D ... 5 S2) for a vote's locations: of the classes the most players have a car in,
     as many different ones as there are; `garages` holds each known player's cars per class (FH2C!)."""
-    score = [sum(1 for g in garages if len(g) > c and g[c] > 0) for c in range(6)]
-    best = max(score) if garages else 0
-    good = [c for c in range(6) if score[c] == best]
+    # first: how many players have a car of the class; then: how many cars the one with the fewest has
+    score = [(sum(1 for g in garages if len(g) > c and g[c] > 0),
+              min((g[c] if len(g) > c else 0) for g in garages) if garages else 0) for c in range(6)]
+    best = max(s[0] for s in score) if garages else 0
+    good = [c for c in range(6) if score[c][0] == best]
+    if len(good) > 3:                       # more than enough: the ones where everyone has the most choice
+        good.sort(key=lambda c: -score[c][1])
+        cut = score[good[2]][1]
+        good = [c for c in good if score[c][1] >= cut]
     if len(good) >= 3:
         return rng.sample(good, 3)
     return good + [rng.choice(good) for _ in range(3 - len(good))]
@@ -267,22 +274,18 @@ class RoadTrip:
                  f'(garages known: {len(self.garages())}/{players})')
 
     def garages(self):
-        """Cars per class of the players in the session whose garage is known."""
+        """Cars per class of everyone likely to come along: the players on this server (Road Trip and free roam) and
+        those who sent their garage in the last few minutes (they are joining). The classes are drawn from these
+        once per vote: the game reads a vote's classes when it shows the vote and doesn't take later changes
+        (2026-12-04: the host kept seeing the first draw while the second player saw the redrawn classes)."""
+        hub = getattr(self.r, 'hub', None)
         known = getattr(self.r, 'garages', {})
-        return [known[str(p.user)] for p in self.r.peers.values() if p.synced and str(p.user) in known]
-
-    def refit_classes(self):
-        """A player came during the vote and nobody has voted yet: the classes are drawn again so they fit their
-        garage too (the locations and events stay)."""
-        if not self.cand or self.votes:
-            return
-        classes = pick_classes(self.garages())
-        if sorted(classes) == sorted(self.cand['classes']):
-            return
-        self.cand['classes'] = classes
-        self.log(f'vote: classes now {classes} (garages known: {len(self.garages())})')
-        for p in self.started():
-            self.send_selection(p, selection_vars(self.cand, self.counts()))
+        if hub is None:
+            return [known[str(p.user)] for p in self.r.peers.values() if p.synced and str(p.user) in known]
+        ids = {str(p.user) for w in hub.worlds.values() for p in w.peers.values() if not p.is_bot}
+        now = time.monotonic()
+        ids |= {x for x, at in hub.garage_at.items() if now - at < GARAGE_RECENT_S}
+        return [known[x] for x in sorted(ids) if x in known]
 
     def host_console(self):
         """The console that configures the events (the one in the session longest)."""
@@ -305,8 +308,6 @@ class RoadTrip:
             elif self.state == VOTE and self.gamedb and not self.votes and len(connected) > self.pick_players \
                     and not any(q is not p for q in self.started()):
                 self.new_candidates(len(connected))     # nobody has seen the vote yet: draw it for more players
-            elif self.state == VOTE:
-                self.refit_classes()
             if p is self.host_console() and p.player_id is not None:
                 # FH2MP: PlayerData var 1 (8-bit index) = 1 on the trip's host console (LobbyPlayer PlayerHost)
                 self.r.send_all(p, [self.r.server_var(p, nerd.PLAYER_ROUTER, p.player_id,

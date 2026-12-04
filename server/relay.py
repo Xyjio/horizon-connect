@@ -1547,8 +1547,9 @@ class Hub:
         self.sock, self.worlds = sock, worlds        # kind -> Relay
         self.where = {}                              # address -> kind
         self.garages = {}                            # player id (text) -> cars per class (FH2C!, for the Road Trip)
+        self.garage_at = {}                          # player id (text) -> when it was sent (monotonic)
         for w in worlds.values():
-            w.garages = self.garages
+            w.garages, w.hub = self.garages, self
 
     @staticmethod
     def lobby_type(data):
@@ -1594,6 +1595,7 @@ class Hub:
         with trip.mu:
             if xuid not in self.garages and len(self.garages) >= 256:
                 return
+            self.garage_at[xuid] = time.monotonic()
             if self.garages.get(xuid) != counts:
                 self.garages[xuid] = counts
                 trip.log(f'garage of player {xuid}: cars per class D..X {counts}')
@@ -1618,8 +1620,12 @@ class Hub:
                 info = {}
                 for kind, w in self.worlds.items():
                     with w.mu:
-                        n = len([p for p in w.peers.values() if not p.is_bot])
-                    info['players' if kind == 'freeroam' else kind] = n
+                        ps = [p for p in w.peers.values() if not p.is_bot]
+                        names = [w.names.get(str(p.user), '')[:20] for p in ps]
+                        info['players' if kind == 'freeroam' else kind] = len(ps)
+                        info['names' if kind == 'freeroam' else 'trip'] = [x for x in names if x]
+                        if w.rt:
+                            info['stage'], info['event'] = w.rt.state, w.rt.idx + 1
                 fr = self.worlds['freeroam']
                 info['max'] = MAX_PLAYERS - 1 - (1 if fr.mirror is not None else 0)
                 try:
