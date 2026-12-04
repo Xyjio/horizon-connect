@@ -99,6 +99,7 @@ enum { ROW_OWN, ROW_SERVER, ROW_ADD, ROW_HOST, ROW_NAME, ROW_ADDRESS, ROW_SAVE, 
        ROW_STATUS, ROW_HOSTADDR, ROW_HOSTTOGGLE, ROW_OWNNAME, ROW_SETUP, ROW_HOSTJOIN, ROW_EMPTY, ROW_UPDATE, ROW_AGENTGONE, ROW_NEWAGENT,
        ROW_FREEROAM, ROW_ROADTRIP, ROW_CLIP, ROW_HOSTMENU, ROW_COPYADDR, ROW_RENAME, ROW_SRVDELETE, ROW_KIND };
 static int g_pageTiles;   // the open page is tiles (left/right) rather than rows (up/down)
+#define COUNT_ROW(i) ((i) + MAX_ROWS / 2)   // a tile's second line (its player count) uses the upper half of the rows' values
 static int g_fromKind;   // the server tiles were opened from F12's first page (B goes back to it)
 
 typedef struct { wchar_t name[64], address[128]; } Server;
@@ -306,6 +307,7 @@ static void write_tiles(WBuf *b, const wchar_t *title, const RowSpec *rows, int 
   wb(b, L" Style=\"{StaticResource A_Style_ContentControl_DefaultButtonBar}\"/></ContentControl>\r\n"
         L"<Border Style=\"{StaticResource A_Style_Border_ScenePadding}\" SnapsToDevicePixels=\"True\" UseLayoutRounding=\"True\"><Grid x:Name=\"LayoutRoot\">\r\n"
         L"<Grid.Resources>\r\n"
+        L"<ControlTemplate x:Key=\"Fh2Count\" TargetType=\"local:SpinnerControl\"><local:FZTextBlock Text=\"{Binding SelectedItem, RelativeSource={RelativeSource TemplatedParent}}\" Style=\"{StaticResource A_Style_FZTextBlock_Heading_Small}\" Color=\"{StaticResource A_Color_Tile_Selected}\" HorizontalAlignment=\"Left\"/></ControlTemplate>\r\n"
         L"<ControlTemplate x:Key=\"Fh2Status\" TargetType=\"local:SpinnerControl\"><local:FZTextBlock Text=\"{Binding SelectedItem, RelativeSource={RelativeSource TemplatedParent}}\" Style=\"{StaticResource A_Style_FZTextBlock_TileText}\" Color=\"%ls\" TextWrapping=\"Wrap\" HorizontalAlignment=\"Left\"/></ControlTemplate>\r\n"
         L"<Style x:Key=\"Fh2Tile\" TargetType=\"ListBoxItem\" BasedOn=\"{StaticResource A_Style_ListBoxItem_GenericMenu}\"><Setter Property=\"Template\"><Setter.Value><ControlTemplate TargetType=\"ListBoxItem\">"
         L"<Grid Width=\"%d\" Height=\"%d\" Margin=\"4,0\" Style=\"{StaticResource A_Style_FrameworkElement_DefaultTransition}\">"
@@ -329,8 +331,10 @@ static void write_tiles(WBuf *b, const wchar_t *title, const RowSpec *rows, int 
     }
     if (!pictures)
       wb(b, L"<local:FZTextBlock Text=\"%ls\" Style=\"{StaticResource A_Style_FZTextBlock_TileTitle}\" Margin=\"{StaticResource A_Thickness_TilePadding}\" HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" MaxWidth=\"%d\"/>", l, w - 60);
-    wb(b, L"<local:SpinnerControl Focusable=\"False\" IsTabStop=\"False\" SelectedIndex=\"{Binding Fh2Row%d}\" ItemsSource=\"{Binding Fh2Items%d}\" Template=\"{StaticResource Fh2Status}\" VerticalAlignment=\"Bottom\" Margin=\"30,0,24,30\"/>"
-          L"</Grid></ListBoxItem>\r\n", i, i);
+    wb(b, L"<StackPanel VerticalAlignment=\"Bottom\" Margin=\"30,0,24,30\">"
+          L"<local:SpinnerControl Focusable=\"False\" IsTabStop=\"False\" SelectedIndex=\"{Binding Fh2Row%d}\" ItemsSource=\"{Binding Fh2Items%d}\" Template=\"{StaticResource Fh2Count}\"/>"
+          L"<local:SpinnerControl Focusable=\"False\" IsTabStop=\"False\" SelectedIndex=\"{Binding Fh2Row%d}\" ItemsSource=\"{Binding Fh2Items%d}\" Template=\"{StaticResource Fh2Status}\"/>"
+          L"</StackPanel></Grid></ListBoxItem>\r\n", COUNT_ROW(i), COUNT_ROW(i), i, i);
   }
   wb(b, L"</local:CommonListBox>\r\n"
         L"<ContentControl Content=\"{Binding Tag.Description}\" DataContext=\"{Binding SelectedItem, ElementName=OptionsList}\" Height=\"130\" Width=\"%d\" HorizontalAlignment=\"Left\" Margin=\"4,24,0,0\" Template=\"{StaticResource A_ControlTemplate_DescriptionPanelContent}\"/>\r\n"
@@ -514,7 +518,8 @@ static void roadtrip_text(const Ping *p, wchar_t *out, int n) {
   case 8: _snwprintf(where, 64, TR(L"nach Event %ld", L"after event %ld"), p->event); break;
   default: where[0] = 0;
   }
-  if (p->tripNames[0]) _snwprintf(out, n, L"%ls%ls%ls", where, where[0] ? L" · " : L"", p->tripNames);
+  if (p->tripNames[0] && g_pageTiles) _snwprintf(out, n, L"%ls\n%ls", p->tripNames, where);
+  else if (p->tripNames[0]) _snwprintf(out, n, L"%ls%ls%ls", where, where[0] ? L" · " : L"", p->tripNames);
   else _snwprintf(out, n, TR(L"%ls · %ld Spieler", L"%ls · %ld players"), where, p->roadtrip);
 }
 
@@ -522,6 +527,7 @@ static void roadtrip_text(const Ping *p, wchar_t *out, int n) {
 static void ping_text(const Ping *p, wchar_t *out, int n) {
   if (!ping_known(p, out, n)) return;
   if (p->players <= 0) _snwprintf(out, n, L"%ls", TR(L"online · noch niemand da", L"online · nobody there yet"));
+  else if (p->names[0] && g_pageTiles) _snwprintf(out, n, L"%ls", p->names);   // the tile shows the count above
   else if (p->names[0]) _snwprintf(out, n, L"%ls", p->names);
   else if (p->players == 1) _snwprintf(out, n, L"%ls", TR(L"online · 1 Spieler", L"online · 1 player"));
   else _snwprintf(out, n, TR(L"online · %ld Spieler", L"online · %ld players"), p->players);
@@ -550,17 +556,14 @@ static void row_text(int i, wchar_t *out, int n) {
   case ROW_SETUP: _snwprintf(out, n, L"%ls", g_hostState > 0 || g_hostState < 0 ? host_state_text() : L"›"); break;
   case ROW_AGENTGONE: out[0] = 0; break;
   case ROW_NEWAGENT: _snwprintf(out, n, L"%ls", g_hostState > 0 ? host_state_text() : L"›"); break;
-  case ROW_HOSTJOIN:
-    if (g_hostState == 3) {
-      const Ping *p = &g_ping[MAX_SERVERS];
-      if (p->state == PING_UP) _snwprintf(out, n, TR(L"läuft · %ld Spieler", L"running · %ld players"), p->players);
-      else _snwprintf(out, n, L"%ls", TR(L"läuft", L"running"));
-    } else _snwprintf(out, n, L"%ls", g_hostState > 0 ? host_state_text() : TR(L"aus", L"off"));
-    break;
   case ROW_OWN:
-    if (g_agentDeleted && g_hostState <= 0) _snwprintf(out, n, L"%ls", g_hostState > 0 ? host_state_text() : TR(L"Agent gelöscht · A: neu einrichten", L"agent deleted · A: set up again"));
-    else if (!host_set_up()) _snwprintf(out, n, L"%ls", g_hostState != 0 ? host_state_text() : TR(L"noch nicht eingerichtet · A: einrichten", L"not set up yet · A: set up"));
-    else own_text(g_pickKind, out, n);
+    if (g_agentDeleted && g_hostState <= 0) _snwprintf(out, n, L"%ls", TR(L"Agent gelöscht · A: öffnen", L"agent deleted · A: open"));
+    else if (!host_set_up()) _snwprintf(out, n, L"%ls", g_hostState != 0 ? host_state_text() : TR(L"noch nicht eingerichtet\nA: einrichten", L"not set up yet\nA: set up"));
+    else { own_text(g_pickKind, out, n - 30); _snwprintf(out + wcslen(out), n - wcslen(out), L"\n%ls", TR(L"A: Einstellungen", L"A: settings")); }
+    break;
+  case ROW_HOSTJOIN:
+    if (g_hostState == 3) own_text(g_pickKind, out, n);
+    else _snwprintf(out, n, L"%ls", g_hostState > 0 ? host_state_text() : TR(L"startet deinen Server", L"starts your server"));
     break;
   case ROW_KIND: out[0] = 0; break;
   case ROW_HOSTMENU:
@@ -596,10 +599,10 @@ static void row_text(int i, wchar_t *out, int n) {
   }
   case ROW_ADDRESS: _snwprintf(out, n, L"%ls", g_editAddress[0] ? g_editAddress : TR(L"A: aus Zwischenablage einfügen", L"A: paste from the clipboard")); break;
   case ROW_STATUS: _snwprintf(out, n, L"%ls", host_state_text()); break;
-  case ROW_HOSTADDR: _snwprintf(out, n, L"%ls", g_hostAddress[0] ? g_hostAddress : L"—"); break;
-  case ROW_HOSTTOGGLE: _snwprintf(out, n, L"%ls", g_hostState == 3 ? TR(L"läuft · A: beenden", L"running · A: stop")
-                                                 : g_hostState > 0 ? host_state_text() : TR(L"aus · A: starten", L"off · A: start")); break;
-  case ROW_OWNNAME: _snwprintf(out, n, L"%ls", g_ownName); break;
+  case ROW_HOSTADDR: _snwprintf(out, n, L"%ls%ls", g_hostAddress[0] ? g_hostAddress : L"—", g_pageTiles ? TR(L"\nA: kopieren", L"\nA: copy") : L""); break;
+  case ROW_HOSTTOGGLE: _snwprintf(out, n, L"%ls", g_hostState == 3 ? TR(L"läuft\nA: beenden", L"running\nA: stop")
+                                                 : g_hostState > 0 ? host_state_text() : TR(L"aus\nA: starten", L"off\nA: start")); break;
+  case ROW_OWNNAME: _snwprintf(out, n, L"%ls%ls", g_ownName, g_pageTiles ? TR(L"\nA: kopierten Text übernehmen", L"\nA: use the copied text") : L""); break;
   case ROW_UPDATE: _snwprintf(out, n, L"%ls",
                               g_updateState == 1 ? TR(L"Wird installiert …", L"Installing…")
                             : g_updateState == 3 ? TR(L"Wird neu gestartet …", L"Restarting…")
@@ -617,13 +620,27 @@ static void own_text(int kind, wchar_t *out, int n) {
     else if (kind == 2) roadtrip_text(p, out, n);
     else ping_text(p, out, n);
   } else if (g_hostState > 0) _snwprintf(out, n, L"%ls", host_state_text());
-  else _snwprintf(out, n, L"%ls", TR(L"aus · A: starten und beitreten", L"off · A: start and join"));
-  if (g_hostState == 3 && g_rowKind[0] != ROW_KIND && wcslen(out) < (size_t)n - 40)   // the tiles: who can come in how
-    _snwprintf(out + wcslen(out), n - wcslen(out), L"\n%ls", g_hostAddress);
+  else _snwprintf(out, n, L"%ls", TR(L"aus", L"off"));
+}
+
+// A tile's second line, above its status: how many players there are, big and orange ("2 SPIELER"); empty when nobody.
+static void count_text(int i, wchar_t *out, int n) {
+  const Ping *p = NULL; int trip = g_pickKind == 2;
+  switch (g_rowKind[i]) {
+  case ROW_SERVER: p = ping_for(g_servers[g_rowServer[i]].address); break;
+  case ROW_OWN: case ROW_HOSTJOIN: if (g_hostState == 3) p = &g_ping[MAX_SERVERS]; break;
+  }
+  long players = !p || p->state != PING_UP ? 0 : trip ? p->roadtrip : p->players;
+  if (players == 1) _snwprintf(out, n, L"%ls", TR(L"1 SPIELER", L"1 PLAYER"));
+  else if (players > 1) _snwprintf(out, n, TR(L"%ld SPIELER", L"%ld PLAYERS"), players);
+  else _snwprintf(out, n, L" ");
 }
 
 static void refresh_rows(int notify) {
-  for (int i = 0; i < g_rows; i++) { wchar_t t[160]; row_text(i, t, 160); row_value(i, t, notify); }
+  for (int i = 0; i < g_rows; i++) {
+    wchar_t t[160]; row_text(i, t, 160); row_value(i, t, notify);
+    if (g_pageTiles && i < MAX_ROWS / 2) { count_text(i, t, 160); row_value(COUNT_ROW(i), t, notify); }
+  }
 }
 
 // ---- pause page: availability, hiding it behind ours, input -------------------------------------------------------
@@ -807,7 +824,11 @@ static int open_page(void *pause, int kind) {
                L"Host yourself: A sets it up once (playit.gg opens in your browser: log in, confirm, Alt+Tab back). Then A starts your server and you join.")
           : TR(L"Dein Server auf diesem PC. A: starten (falls nötig) und beitreten. X: Adresse für Freunde kopieren – schick sie ihnen, z. B. in Discord. Y: Server beenden.",
                L"Your server on this PC. A: start it (if needed) and join. X: copy the address for friends – send it to them, in Discord say. Y: stop the server.");
-      add_tile(rows, &n, ROW_OWN, -1, label, help, TILE_ICON(L"PrivateOnlineSession"));
+      (void)help;
+      add_tile(rows, &n, ROW_OWN, -1, label,
+               TR(L"Dein eigener Server auf diesem PC. A: öffnen – beitreten, Adresse für deine Freunde, an/aus, Name.",
+                  L"Your own server on this PC. A: open – join, address for your friends, on/off, name."),
+               TILE_ICON(L"PrivateOnlineSession"));
     }
     int room = 6 - n;   // tiles that fit next to each other
     for (int i = 0; i < g_serverCount && room > 1; i++, room--) {
@@ -819,6 +840,38 @@ static int open_page(void *pause, int kind) {
              TR(L"Eine Server-Adresse von Hand eintragen. Einfacher: die Adresse deines Freundes kopieren (Strg+C) – sie erscheint dann hier von selbst als eigene Kachel.",
                 L"Enter a server address by hand. Easier: copy your friend's address (Ctrl+C) – it then shows here as a tile of its own."),
              TILE_ICON(L"JoinClub"));
+  } else if (kind == PAGE_HOST) {   // My server, as tiles
+    g_layout = LAYOUT_TILES;
+    title = TR(L"MEIN SERVER", L"MY SERVER");
+    g_pingAt = 0; ping_servers();
+    g_hostPageSetUp = host_set_up() && !g_agentDeleted;
+    if (g_agentDeleted && g_hostState <= 0)
+      add_tile(rows, &n, ROW_NEWAGENT, -1, TR(L"Neu einrichten", L"Set up again"),
+               TR(L"Dein playit-Agent wurde auf playit.gg gelöscht; deine alte Adresse geht nicht mehr. A: neu einrichten – playit.gg öffnet sich im Browser: anmelden, bestätigen, mit Alt+Tab zurück. Du bekommst eine neue Adresse.",
+                  L"Your playit agent was deleted on playit.gg; your old address no longer works. A: set up again – playit.gg opens in your browser: log in, confirm, Alt+Tab back. You get a new address."),
+               TILE_ICON(L"Restart"));
+    else if (!g_hostPageSetUp)
+      add_tile(rows, &n, ROW_SETUP, -1, TR(L"Einrichten", L"Set up"),
+               TR(L"Einmalig: A drücken. playit.gg öffnet sich im Browser (kostenlos, damit deine Freunde über das Internet zu dir kommen): anmelden oder Konto anlegen, bestätigen, mit Alt+Tab zurück. Danach siehst du hier Beitreten und deine Adresse.",
+                  L"Once: press A. playit.gg opens in your browser (free, so your friends can reach you over the internet): log in or sign up, confirm, Alt+Tab back. Then Join and your address show here."),
+               TILE_ICON(L"NewSession"));
+    else {
+      add_tile(rows, &n, ROW_HOSTJOIN, -1, g_pickKind == 2 ? TR(L"Autotour beitreten", L"Join Road Trip") : TR(L"Freie Fahrt beitreten", L"Join free roam"),
+               TR(L"A: deinen Server starten (falls nötig) und beitreten.", L"A: start your server (if needed) and join."),
+               TILE_ICON(L"PlayerList"));
+      add_tile(rows, &n, ROW_HOSTADDR, -1, TR(L"Adresse für Freunde", L"Address for friends"),
+               TR(L"A: kopieren und deinen Freunden schicken (z. B. in Discord). Wenn sie sie kopieren, erscheint dein Server bei ihnen von selbst als Kachel.",
+                  L"A: copy it and send it to your friends (in Discord, say). When they copy it, your server shows up for them as a tile by itself."),
+               TILE_ICON(L"CommunityNews"));
+      add_tile(rows, &n, ROW_HOSTTOGGLE, -1, TR(L"Server an / aus", L"Server on / off"),
+               TR(L"A: deinen Server starten oder beenden. Er läuft, bis du ihn beendest oder das Spiel schließt; deine Freunde können jederzeit dazukommen.",
+                  L"A: start or stop your server. It runs until you stop it or close the game; your friends can come in any time."),
+               TILE_ICON(L"Quit"));
+      add_tile(rows, &n, ROW_OWNNAME, -1, TR(L"Name", L"Name"),
+               TR(L"So heißt dein Server bei dir. A: den kopierten Text (Strg+C) als Namen übernehmen.",
+                  L"What your server is called here. A: use the copied text (Ctrl+C) as the name."),
+               TILE_ICON(L"MyProfile"));
+    }
   } else if (kind == PAGE_EDIT) {
     title = TR(L"ADRESSE EINGEBEN", L"ENTER AN ADDRESS");
     add_row(rows, &n, ROW_ADDRESS, -1, TR(L"Adresse", L"Address"),
@@ -833,6 +886,7 @@ static int open_page(void *pause, int kind) {
   g_deleteArmed = -1;
   LONG id = InterlockedIncrement(&g_pageSeq) % PAGE_POOL + 1;
   if (!write_page(id, title, rows, n, a, x, y)) return 0;
+  g_pageTiles = g_layout != LAYOUT_ROWS;
   refresh_rows(0);
   void *dialog = NULL;
   ((void **(*)(void **))(g_game + UI_VIDEO_FACTORY))(&dialog);
@@ -984,11 +1038,8 @@ static void action_a(int row) {
   case ROW_SETUP: if (g_hostState <= 0) online_host(); break;
   case ROW_NEWAGENT: online_new_agent(); break;
   case ROW_HOSTMENU: close_page(PAGE_HOST); break;
-  case ROW_OWN:
-    if (g_agentDeleted && g_hostState <= 0) { online_new_agent(); break; }
-    if (!host_set_up()) { if (g_hostState <= 0) online_host(); break; }   // the tile shows the setup's progress
-    join_server(row, -1, g_pickKind == 2);
-    break;
+  case ROW_OWN: close_page(PAGE_HOST); break;   // its own page: join, address for friends, on/off, name
+  case ROW_HOSTJOIN: join_server(row, -1, g_pickKind == 2); break;
   case ROW_KIND: g_pickKind = sv; g_fromKind = 1; close_page(PAGE_LIST); break;
   case ROW_CLIP:
     if (!g_clipAddress[0]) break;
@@ -1113,7 +1164,7 @@ static void page_update(void *pause) {
     g_page = NULL; g_closeRequested = 0; g_pendingA = g_pendingX = 0;
     if (g_next == PAGE_NONE) g_startOwn = 0;   // left with B: no joining later on its own
     if (g_next == PAGE_NONE) {   // B: one page back (the server tiles go back to F12's first page, if they came from it)
-      if (g_pageKind == PAGE_EDIT) g_next = PAGE_LIST;
+      if (g_pageKind == PAGE_EDIT || g_pageKind == PAGE_HOST) g_next = PAGE_LIST;
       else if (g_pageKind == PAGE_LIST && g_fromKind) { g_next = PAGE_KIND; g_pickKind = 0; }
       else { g_pickKind = 0; g_fromKind = 0; }
       if (g_next != PAGE_NONE) g_nextAt = GetTickCount64();
