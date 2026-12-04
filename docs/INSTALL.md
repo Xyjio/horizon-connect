@@ -41,7 +41,8 @@ you get to your servers.
 | Y | remove a server from your list (press twice) |
 | Left / Right | choose a tile |
 
-Every server is a tile: in orange how many players are on it, their names below (or *can't be reached*).
+Every server is a tile: in orange how many players are on it, their names below (or *can't be reached*). What every
+page and tile does: [MENU.md](MENU.md).
 
 With the Azimuth Mapper's default keyboard layout: A = Space or Enter, B = E or Backspace, X = Q, Y = R,
 Left/Right = arrow keys.

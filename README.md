@@ -76,7 +76,7 @@ This repository contains **no game files**. You need your own copy of the game.
 2. Unzip it and copy the folder `Horizon Connect` into `<Azimuth folder>\mods\`.
 3. Start the game. If Windows Firewall asks about `python` or `playitd`, allow it.
 
-Full guide: [`docs/INSTALL.md`](docs/INSTALL.md)
+Full guide: [`docs/INSTALL.md`](docs/INSTALL.md) · what every page and tile does: [`docs/MENU.md`](docs/MENU.md)
 
 ## How it works
 
