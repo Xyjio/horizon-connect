@@ -678,7 +678,7 @@ static int pause_free(void *page) {   // free roam's pause menu, with nothing on
     if (InterlockedDecrement((volatile LONG *)((unsigned char *)context.counter + 12)) == 0) ((UiAction)(*(void ***)context.counter)[1])(context.counter);
   }
   g_lastMode = mode;
-  return mode >= 1 && mode <= 3;   // seen 2026-12-04: 2 free roam, 3 online free roam, 1 free roam after an online Road Trip
+  return mode >= 1 && mode <= 4;   // seen 2026-12-04: 2 free roam, 3 online free roam, 4 online Road Trip, 1 free roam after it
 }
 
 // Why F12 didn't open the page (logged once per press): to find what the pause menu looks like online.
@@ -822,12 +822,11 @@ static int open_page(void *pause, int kind) {
           : !host_set_up()
           ? TR(L"Selbst hosten: A richtet es einmalig ein (playit.gg im Browser öffnet sich, anmelden, bestätigen, mit Alt+Tab zurück). Danach startet A deinen Server und du trittst bei.",
                L"Host yourself: A sets it up once (playit.gg opens in your browser: log in, confirm, Alt+Tab back). Then A starts your server and you join.")
-          : TR(L"Dein Server auf diesem PC. A: starten (falls nötig) und beitreten. X: Adresse für Freunde kopieren – schick sie ihnen, z. B. in Discord. Y: Server beenden.",
-               L"Your server on this PC. A: start it (if needed) and join. X: copy the address for friends – send it to them, in Discord say. Y: stop the server.");
+          : TR(L"Dein Server auf diesem PC.", L"Your server on this PC.");
       (void)help;
       add_tile(rows, &n, ROW_OWN, -1, label,
-               TR(L"Dein eigener Server auf diesem PC. A: öffnen – beitreten, Adresse für deine Freunde, an/aus, Name.",
-                  L"Your own server on this PC. A: open – join, address for your friends, on/off, name."),
+               TR(L"Dein eigener Server auf diesem PC. A: öffnen (an/aus, beitreten, Adresse für deine Freunde).",
+                  L"Your own server on this PC. A: open (on/off, join, address for your friends)."),
                TILE_ICON(L"PrivateOnlineSession"));
     }
     int room = 6 - n;   // tiles that fit next to each other
@@ -856,21 +855,18 @@ static int open_page(void *pause, int kind) {
                   L"Once: press A. playit.gg opens in your browser (free, so your friends can reach you over the internet): log in or sign up, confirm, Alt+Tab back. Then Join and your address show here."),
                TILE_ICON(L"NewSession"));
     else {
-      add_tile(rows, &n, ROW_HOSTJOIN, -1, g_pickKind == 2 ? TR(L"Autotour beitreten", L"Join Road Trip") : TR(L"Freie Fahrt beitreten", L"Join free roam"),
-               TR(L"A: deinen Server starten (falls nötig) und beitreten.", L"A: start your server (if needed) and join."),
-               TILE_ICON(L"PlayerList"));
-      add_tile(rows, &n, ROW_HOSTADDR, -1, TR(L"Adresse für Freunde", L"Address for friends"),
-               TR(L"A: kopieren und deinen Freunden schicken (z. B. in Discord). Wenn sie sie kopieren, erscheint dein Server bei ihnen von selbst als Kachel.",
-                  L"A: copy it and send it to your friends (in Discord, say). When they copy it, your server shows up for them as a tile by itself."),
-               TILE_ICON(L"CommunityNews"));
       add_tile(rows, &n, ROW_HOSTTOGGLE, -1, TR(L"Server an / aus", L"Server on / off"),
                TR(L"A: deinen Server starten oder beenden. Er läuft, bis du ihn beendest oder das Spiel schließt; deine Freunde können jederzeit dazukommen.",
                   L"A: start or stop your server. It runs until you stop it or close the game; your friends can come in any time."),
                TILE_ICON(L"Quit"));
-      add_tile(rows, &n, ROW_OWNNAME, -1, TR(L"Name", L"Name"),
-               TR(L"So heißt dein Server bei dir. A: den kopierten Text (Strg+C) als Namen übernehmen.",
-                  L"What your server is called here. A: use the copied text (Ctrl+C) as the name."),
-               TILE_ICON(L"MyProfile"));
+      add_tile(rows, &n, ROW_HOSTJOIN, -1, TR(L"Beitreten", L"Join"),
+               g_pickKind == 2 ? TR(L"A: der Online-Autotour auf deinem Server beitreten (startet ihn, falls nötig).", L"A: join the online Road Trip on your server (starts it if needed).")
+                               : TR(L"A: der freien Fahrt auf deinem Server beitreten (startet ihn, falls nötig).", L"A: join the free roam on your server (starts it if needed)."),
+               TILE_ICON(L"PlayerList"));
+      add_tile(rows, &n, ROW_HOSTADDR, -1, TR(L"Adresse", L"Address"),
+               TR(L"A: kopieren und deinen Freunden schicken (z. B. in Discord). Wenn sie sie kopieren, erscheint dein Server bei ihnen von selbst als Kachel.",
+                  L"A: copy it and send it to your friends (in Discord, say). When they copy it, your server shows up for them as a tile by itself."),
+               TILE_ICON(L"CommunityNews"));
     }
   } else if (kind == PAGE_EDIT) {
     title = TR(L"ADRESSE EINGEBEN", L"ENTER AN ADDRESS");
