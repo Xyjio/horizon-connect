@@ -271,7 +271,14 @@ SESSION_COUNTDOWN_TYPE, SESSION_COUNTDOWN_END, SESSION_RACE_READY = 2, 3, 4
 SESSION_PARTICIPANTS_SELECTED, SESSION_IN_RACE, SESSION_RACE_START_TIME = 5, 6, 9
 
 
-def session_host_vars():
+SESSION_LOBBY_TYPE = 0                     # 3 bits (FH2MP SHLobbyTypeBits): 1 Road Trip, 2 free roam, 3 car meet
+
+
+def session_host_vars(lobby_type=None):
+    """The SessionHost's create: a private free roam (InviteOnly), or - with lobby_type - a session of that type
+    (a Road Trip: public, no leader; as FH2MP's sessionHostCreateVars)."""
+    if lobby_type is not None:
+        return BitWriter().bits(SESSION_LOBBY_TYPE, SESSION_HOST_INDEX_BITS).bits(lobby_type, 3)
     return BitWriter().bits(SESSION_PRIVACY, SESSION_HOST_INDEX_BITS).bits(SESSION_INVITE_ONLY, 2)
 
 

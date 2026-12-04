@@ -47,7 +47,7 @@ is logged and dropped (the packet is still acked).
 """
 import itertools, json, math, os, random, socket, threading, time
 
-import drivatars, gameopts, nerd, netsim, traffic
+import drivatars, gameopts, nerd, netsim, roadtrip, traffic
 
 # Message ids are the order of the game's message table (names at 1422E4470).
 NAMES = dict(enumerate([
@@ -141,32 +141,23 @@ class Peer:
         self.is_bot = False                  # a Drivatar: a player without a console (drivatars.py)
         self.hidden_at = None                # its car is hidden from the others since (after its finish; monotonic)
         self.offset = (0.0, 0.0)             # a Drivatar's place next to the car it follows (x, z metres)
+        self.synced_at = None                # when it finished the handshake (monotonic)
+        self.rt_started = False              # Road Trip: it got the trip's state (roadtrip.py)
+        self.rt_pstate = 0                   # Road Trip: the State of its RoadTripPlayerSynced
 
 
 class Relay:
-    def __init__(self, out_dir, lock, port=5101, host='127.0.0.1', mirror=None, leader_xuid=None, start_hour=10.0,
-                 traffic_models=(), drivatar_names=(), drivatar_cars=None):
-        self.out_dir, self.lock = out_dir, lock
+    def __init__(self, out_dir, lock, sock, kind='freeroam', mirror=None, leader_xuid=None, start_hour=10.0,
+                 traffic_models=(), drivatar_names=(), drivatar_cars=None, gamedb=None):
+        self.out_dir, self.lock, self.sock, self.kind = out_dir, lock, sock, kind
+        self.prefix = 'road trip session: ' if kind == 'roadtrip' else ''
         self.mirror = mirror                 # seconds: each console also gets itself back as a ghost player
         self.leader_xuid = leader_xuid       # the host's player id: its console takes the crown when it joins
         self.delayed = []                    # (due, peer, msgs) for the mirror's cars
-        # host '127.0.0.1' (the default): only this PC - its own console and the playit agent, which brings the
-        # friends' packets from 127.x addresses. '::' (LAN play): every address, IPv4 too (as ::ffff:a.b.c.d).
-        if ':' in host:
-            self.sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
-            self.sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-        else:
-            self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.bind((host, port))
-        sim = netsim.load(os.path.dirname(os.path.abspath(__file__)))
-        if sim:                              # testing only: a bad line to the players who come through the tunnel
-            self.sock = netsim.SimSocket(self.sock, sim)
-            print(f'TEST: simulated internet for tunnel players: {sim["delay"] * 1000:.0f} ms + up to '
-                  f'{sim["jitter"] * 1000:.0f} ms each way, {sim["loss"]:.0%} of packets lost each way', flush=True)
         # testing only: with server\test-noload.txt the relay ignores that tunnel players have loaded their cars
         # (as if their game hung on the loading screen) - for the load timeout
         self.test_noload = os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'test-noload.txt'))
-        if self.test_noload:
+        if self.test_noload and kind == 'freeroam':
             print('TEST: tunnel players never count as loaded (test-noload.txt)', flush=True)
         self.mu = threading.RLock()
         self.t0 = time.monotonic() - (start_hour % 24) * 3600 / TOD_SCALE   # server clock at start: start_hour o'clock
@@ -199,7 +190,10 @@ class Relay:
         self.drivatar_cars = dict(drivatar_cars or {})   # car id -> class: the cars they may drive
         self.bots = []                       # the Drivatars in the current event (Peer with is_bot)
         self.bot_source = None               # the console whose objects and car they copy (the leader)
-        print(f'fh2srv game UDP (relay) on [{host}]:{port}' + (f', leader: player {leader_xuid} when present' if leader_xuid else ''), flush=True)
+        self.rt = roadtrip.RoadTrip(self, gamedb) if kind == 'roadtrip' else None
+
+    def log(self, text):
+        print(f'{time.strftime("%H:%M:%S")} {self.prefix}{text}', flush=True)
 
     def now(self):
         return int((time.monotonic() - self.t0) * 1000) + 1
@@ -244,7 +238,7 @@ class Relay:
                 continue
             del peer.unacked[pid]
             if now - first > RESEND_GIVE_UP_S:
-                print(f'{time.strftime("%H:%M:%S")} peer {peer.index}: {len(msgs)} messages never acked; given up', flush=True)
+                self.log(f'peer {peer.index}: {len(msgs)} messages never acked; given up')
                 continue
             peer.resent += 1
             self.send(peer, msgs, sequenced=True, first=first)
@@ -325,8 +319,8 @@ class Relay:
             if deletes and p.synced:
                 self.send_all(p, deletes)
             n = max(n, len(deletes))
-        print(f'{time.strftime("%H:%M:%S")} peer {peer.index} [{peer.addr[0]}]:{peer.addr[1]} dropped ({why}); '
-              f'{n} objects deleted for the others', flush=True)
+        self.log(f'peer {peer.index} [{peer.addr[0]}]:{peer.addr[1]} dropped ({why}); '
+              f'{n} objects deleted for the others')
         self.prompted.discard(peer.index)    # its index may come back with a new console, which needs the prompt
         for key in [k for k, i in self.owners.items() if i == peer.index]:
             del self.owners[key]             # what it owned: the next owner (or it, back again) starts over
@@ -335,6 +329,8 @@ class Relay:
         if peer.index == self.leader:
             self.leader = None
         self.update_leader()
+        if self.rt:
+            self.rt.left(peer)
         if not self.peers:                   # the session is over: the next one gets its own weather and lobby
             self.weather, self.weather_asked, self.next_weather = None, None, {}
             self.lobby_log, self.lobby_seq, self.owners, self.grants = {}, {}, {}, {}
@@ -378,7 +374,9 @@ class Relay:
 
     def update_leader(self, prefer=None):
         """Choose the leader if there is none (or `prefer`, the host's console that just joined), then tell
-        every console what changed."""
+        every console what changed. A Road Trip has no leader (the server runs its events)."""
+        if self.kind == 'roadtrip':
+            return
         cands = [p for p in self.peers.values() if p.synced and p.player_id is not None]
         by_index = {p.index: p for p in cands}
         new = self.leader if self.leader in by_index else None
@@ -388,8 +386,8 @@ class Relay:
             new = min(cands, key=lambda p: p.joined).index
         if new != self.leader:
             who = by_index[new] if new is not None else None
-            print(f'{time.strftime("%H:%M:%S")} session leader: ' +
-                  (f'peer {new} (player {who.user})' if who else 'none'), flush=True)
+            self.log(f'session leader: ' +
+                  (f'peer {new} (player {who.user})' if who else 'none'))
             self.leader = new
         for to in self.peers.values():
             if to.synced:
@@ -397,6 +395,8 @@ class Relay:
 
     def show_leader(self, to):
         """IsLeader for every PlayerData `to` has (its own and the others'), where it isn't what `to` knows."""
+        if self.kind == 'roadtrip':
+            return
         msgs = []
         if to.player_id is not None and to.own_leader != (to.index == self.leader):
             to.own_leader = to.index == self.leader
@@ -413,6 +413,8 @@ class Relay:
 
     def leader_request(self, peer, target):
         """RequestLeaderChange / DropLeadership from `peer`: only the leader can pass the crown on."""
+        if self.kind == 'roadtrip':
+            return '(a Road Trip has no leader: ignored)'
         if peer.index != self.leader:
             return '(not the leader: ignored)'
         cands = [p for p in self.peers.values() if p.synced and p.player_id is not None and p is not peer]
@@ -423,7 +425,7 @@ class Relay:
         if target not in [p.index for p in cands] + [peer.index]:
             return f'(no player {target})'
         self.leader = target
-        print(f'{time.strftime("%H:%M:%S")} session leader: peer {target} (passed on by peer {peer.index})', flush=True)
+        self.log(f'session leader: peer {target} (passed on by peer {peer.index})')
         self.update_leader()
         return f'-> leader peer {target}'
 
@@ -445,8 +447,8 @@ class Relay:
 
     def session_host_payload(self):
         """The SessionHost as it is now (for a create)."""
-        w = nerd.concat(nerd.session_host_vars(), nerd.session_host_update(**self.event)) if self.event else nerd.session_host_vars()
-        return w
+        base = nerd.session_host_vars(lobby_type=roadtrip.LOBBY_TYPE) if self.kind == 'roadtrip' else nerd.session_host_vars()
+        return nerd.concat(base, nerd.session_host_update(**self.event)) if self.event else base
 
     def set_session_host(self, **values):
         """Changes the server's SessionHost for everyone."""
@@ -488,7 +490,7 @@ class Relay:
         self.event_state, self.event_due = 'countdown', end
         self.event_no += 1
         self.prompted = {peer.index}
-        print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: started by {self.who(peer)}', flush=True)
+        self.log(f'event {self.event_no}: started by {self.who(peer)}')
         note = '-> SessionHost ' + self.set_session_host(race_ready=1, countdown_type=1, countdown_end=end)
         # The others get the leader's MsgRequestRace: their lobby fires NetworkRaceRequestingParticipants
         # (1417F6FB0 -> CLobby 140A2DFB0), which shows the join prompt (race_starting_prompt). Who joins says
@@ -500,6 +502,18 @@ class Relay:
             self.unhide(p, 'a new event')
         self.bots_add(peer)
         return note + f'; join prompt to {[p.index for p in others]}'
+
+    def roadtrip_event(self, race):
+        """A Road Trip's event starts (roadtrip.py: everyone ready, or the time to prepare is up): the consoles that
+        said they are ready take part - the same flow as a free roam event from the end of its countdown on."""
+        if self.event_state:
+            return
+        self.event_no += 1
+        self.prompted = {p.index for p in self.peers.values()}
+        self.event_state, self.event_due = 'countdown', self.now()
+        for p in self.peers.values():
+            self.unhide(p, 'a new event')
+        self.log(f'event {self.event_no}: road trip event {race}')
 
     def join_prompt(self, p):
         """The event's join prompt for `p` (also for a console that came into the session during the countdown;
@@ -520,11 +534,15 @@ class Relay:
                     self.event_last_loaded_at = now
                 if var == nerd.CONSOLE_RENDER_READY and self.event_state != 'grid':
                     continue
-                print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: {self.who(peer)} {what} after '
-                      f'{(now - since) / 1000:.1f} s', flush=True)
+                self.log(f'event {self.event_no}: {self.who(peer)} {what} after '
+                      f'{(now - since) / 1000:.1f} s')
 
     def on_ready_request(self, peer, fields):
         ready = bool(fields[1][2])
+        if self.rt and ready and not self.rt.takes_ready():
+            # a Road Trip takes Ready only while driving to the event or preparing for it (FH2MP)
+            self.send_all(peer, [nerd.ready_response(0)])
+            return f'{fields[0][2]} ready=1 (road trip state {roadtrip.STATE_NAMES[self.rt.state]}: not counted)'
         peer.ready = ready
         self.send_all(peer, [self.set_console_var(peer, nerd.CONSOLE_READY, ready), nerd.ready_response(0)])
         note = f'{fields[0][2]} ready={int(ready)} -> Ready set, response 0'
@@ -534,7 +552,9 @@ class Relay:
             self.participants.remove(peer)
             self.send_all(peer, [self.set_console_var(peer, nerd.CONSOLE_PARTICIPATING_IN_RACE, False)])
             note += '; left the event'
-            print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: {self.who(peer)} left', flush=True)
+            self.log(f'event {self.event_no}: {self.who(peer)} left')
+        if self.rt and ready and self.rt.state == roadtrip.PREPARE:
+            self.rt.check_ready(False)
         return note
 
     # A car whose player has finished an online race is passed on in another universe (FH2MP's phasing of a car
@@ -549,7 +569,7 @@ class Relay:
     def unhide(self, peer, why):
         if peer.hidden_at is not None:
             peer.hidden_at = None
-            print(f'{time.strftime("%H:%M:%S")} {self.who(peer)}: car shown to the others again ({why})', flush=True)
+            self.log(f'{self.who(peer)}: car shown to the others again ({why})')
 
     def on_final_score(self, peer):
         """A racer crossed the line (its MsgScoreKeyframe). The race ends when all have, or a while after the
@@ -563,8 +583,8 @@ class Relay:
         peer.finished = True
         if not self.tag:
             peer.hidden_at = time.monotonic()
-        print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: {self.who(peer)} finished after '
-              f'{(now - self.event_start) / 1000:.1f} s', flush=True)
+        self.log(f'event {self.event_no}: {self.who(peer)} finished after '
+              f'{(now - self.event_start) / 1000:.1f} s')
         if all(p.finished for p in self.participants if not p.is_bot):
             self.event_due = now + self.EVENT_END_DELAY_MS
             return '-> all finished'
@@ -581,8 +601,10 @@ class Relay:
             p.ready = p.finished = False
         self.set_session_host(race_ready=0, participants_selected=0, in_race=0)
         self.event_state, self.participants, self.prompted, self.tag = None, [], set(), None
-        print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: over ({why})', flush=True)
+        self.log(f'event {self.event_no}: over ({why})')
         self.bots_remove('the event is over')
+        if self.rt:
+            self.rt.next_event()
 
     def event_tick(self):
         now = self.now()
@@ -590,19 +612,19 @@ class Relay:
             return
         gone = [p for p in self.participants if not p.is_bot and p.addr not in self.peers]
         for p in gone:
-            print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: {self.who(p)} disconnected', flush=True)
+            self.log(f'event {self.event_no}: {self.who(p)} disconnected')
         self.participants = [p for p in self.participants if p.is_bot or p.addr in self.peers]
         if self.event_state != 'countdown' and not any(not p.is_bot for p in self.participants):
             self.event_reset('no participants left')
             return
-        if self.event_state == 'countdown':
+        if self.event_state == 'countdown' and not self.rt:
             # consoles that came into the session during the countdown get the join prompt too (once they
             # have entered it: SessionEntryFinalised)
             for p in self.peers.values():
                 if p.synced and p.finalised and p.index not in self.prompted:
                     self.join_prompt(p)
-                    print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: join prompt for {self.who(p)} '
-                          f'(came during the countdown)', flush=True)
+                    self.log(f'event {self.event_no}: join prompt for {self.who(p)} '
+                          f'(came during the countdown)')
         if self.event_state == 'racing' and all(p.finished for p in self.participants if not p.is_bot) \
                 and self.event_due > now + self.EVENT_END_DELAY_MS:
             self.event_due = now + self.EVENT_END_DELAY_MS   # the ones still racing left: all there are finished
@@ -629,8 +651,8 @@ class Relay:
                 self.bots_remove('a tag event')     # King / Infected: players only
             else:
                 self.bots_join()
-            print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: participants '
-                  f'{", ".join(self.who(p) for p in self.participants)}', flush=True)
+            self.log(f'event {self.event_no}: participants '
+                  f'{", ".join(self.who(p) for p in self.participants)}')
         elif self.event_state == 'loading':
             loaded = [p for p in self.participants if p.console_vars.get(nerd.CONSOLE_HAS_LOADED_CARS)
                       and not (self.test_noload and p.addr[0] != '127.0.0.1')]
@@ -649,9 +671,9 @@ class Relay:
                     self.participants.remove(p)
                     p.ready = False
                     self.send_all(p, [self.set_console_var(p, nerd.CONSOLE_PARTICIPATING_IN_RACE, False)])
-                print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: not loaded after '
+                self.log(f'event {self.event_no}: not loaded after '
                       f'{(now - self.event_loading_at) / 1000:.0f} s, taken out of the event: '
-                      f'{", ".join(self.who(p) for p in late)}', flush=True)
+                      f'{", ".join(self.who(p) for p in late)}')
                 if not self.participants:
                     self.event_reset('nobody loaded the cars in time')
                     return
@@ -666,8 +688,8 @@ class Relay:
                 self.event_state, self.event_due, self.event_grid_at = 'grid', now + self.EVENT_GRID_MS, now
                 if self.tag:
                     self.tag['assign_at'] = now + self.TAG_ASSIGN_DELAY_MS
-                print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: grid {[(p.index, p.car_id) for p in cars]} '
-                      f'(loaded: {[p.index for p in loaded]})', flush=True)
+                self.log(f'event {self.event_no}: grid {[(p.index, p.car_id) for p in cars]} '
+                      f'(loaded: {[p.index for p in loaded]})')
         elif self.event_state == 'grid':
             # With the grid each console switches to the race route; it says RenderReady when the race scene is
             # up (the starting grid screen). Then the start time goes out, a few seconds ahead.
@@ -679,9 +701,9 @@ class Relay:
                 if len(rendered) < len(self.participants):
                     # as FH2MP does after its backstop: the race starts without them (they stay on the loading
                     # screen until the event is over and ParticipatingInRace goes off)
-                    print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: no race scene after '
+                    self.log(f'event {self.event_no}: no race scene after '
                           f'{self.EVENT_GRID_MS // 1000} s, the race starts without: '
-                          f'{", ".join(self.who(p) for p in self.participants if p not in rendered)}', flush=True)
+                          f'{", ".join(self.who(p) for p in self.participants if p not in rendered)}')
                 start = now + self.EVENT_START_DELAY_MS
                 for to in self.participants:
                     self.send_all(to, [nerd.start_race(start)])
@@ -692,14 +714,28 @@ class Relay:
                         t['assign_at'] = start
                     t['end_at'] = start + int(t['seconds'] * 1000)
                     t['repeats'] = [now + 500, now + 2000]
-                print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: start at {start} (render ready: {[p.index for p in rendered]})',
-                      flush=True)
+                self.log(f'event {self.event_no}: start at {start} (render ready: {[p.index for p in rendered]})')
         elif self.event_state == 'starting' and now >= self.event_due:
             self.set_session_host(in_race=1, race_start_time=self.event_start)
             self.event_state, self.event_due = 'racing', now + self.EVENT_MAX_RACE_MS
-            print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: in race', flush=True)
+            self.log(f'event {self.event_no}: in race')
+            if self.rt:
+                self.rt.in_event()
         if self.tag and self.event_state in ('grid', 'starting', 'racing'):
             self.tag_tick(now)
+        if self.event_state == 'racing' and now >= self.event_due and self.rt:
+            # A Road Trip: the race is over (InRace off: the results), and the event closes once every racer's game
+            # has moved on to FinaliseEvent (or after 4 minutes); then the trip goes on to its next event.
+            self.set_session_host(in_race=0)
+            self.log(f'event {self.event_no}: race over: ' + ', '.join(
+                f'{self.who(p)} {"finished" if p.finished else "not finished"}' for p in self.participants))
+            self.event_state, self.event_due = 'finalise', now + self.rt.race_over()
+            return
+        if self.event_state == 'finalise':
+            done = [p for p in self.participants if p.is_bot or p.rt_pstate >= roadtrip.FINALISE]
+            if len(done) == len(self.participants) or now >= self.event_due:
+                self.event_reset('event finished')
+            return
         if self.event_state == 'racing' and now >= self.event_due:
             self.event_reset('race over: ' + ', '.join(f'{self.who(p)} {"finished" if p.finished else "not finished"}'
                                                        for p in self.participants))
@@ -714,7 +750,7 @@ class Relay:
         if not want:
             return
         if src.player_id is None or src.console_id is None or src.car_id is None or not src.user:
-            print(f'{time.strftime("%H:%M:%S")} drivatars: {self.who(src)} has no player, console or car yet; none added', flush=True)
+            self.log(f'drivatars: {self.who(src)} has no player, console or car yet; none added')
             return
         entries = [(m, o) for owner, m, o in self.history if owner == src.index and o['router'] in (1, 2, 3)]
         n = min(want, len(self.free))
@@ -756,9 +792,9 @@ class Relay:
         for bot in self.bots:                # in the session (as the server says of a console that has entered it)
             self.set_console_var(bot, nerd.CONSOLE_SESSION_ENTRY_FINALISED, True)
             self.set_console_var(bot, nerd.CONSOLE_READY, True)
-        print(f'{time.strftime("%H:%M:%S")} drivatars: {len(self.bots)} added for event {self.event_no} '
+        self.log(f'drivatars: {len(self.bots)} added for event {self.event_no} '
               f'(copies of {self.who(src)}, {len(entries)} objects each; its car {model}, class {cls}): '
-              f'{", ".join(f"{self.who(b)} (car {b.car})" for b in self.bots)}', flush=True)
+              f'{", ".join(f"{self.who(b)} (car {b.car})" for b in self.bots)}')
 
     def bot_console_var(self, bot, var, value):
         """One of a Drivatar's own ConsoleSynced vars (what a console says of itself: loaded, render ready), as an
@@ -818,20 +854,20 @@ class Relay:
         for key, log in self.lobby_log.items():
             state = gameopts.merge([(u.pos, u.val) for u in log])
             if state is None:
-                print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: options {key} can\'t be read', flush=True)
+                self.log(f'event {self.event_no}: options {key} can\'t be read')
                 continue
             mode = gameopts.tag_mode(*state)
-            print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: options {key}: {state[0]} bits, header '
-                  f'{state[1] & 0xFFFFFFFFFF:010x}' + (f', {self.TAG_MODES[mode][0]}' if mode else ''), flush=True)
+            self.log(f'event {self.event_no}: options {key}: {state[0]} bits, header '
+                  f'{state[1] & 0xFFFFFFFFFF:010x}' + (f', {self.TAG_MODES[mode][0]}' if mode else ''))
             if mode and not self.tag:
                 name, per_it = self.TAG_MODES[mode]
                 seconds = gameopts.max_time(*state) or self.TAG_SECONDS
                 self.tag = dict(name=name, per_it=per_it, seconds=seconds, guessed=mode == gameopts.RACE_MODE_KING,
                                 buckets={}, assigned=False, assign_at=None, end_at=None, sent_at=None, repeats=[], tags=0)
         if self.tag:
-            print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: tag mode {self.tag["name"]}'
+            self.log(f'event {self.event_no}: tag mode {self.tag["name"]}'
                   + (' (assumed until the first tag)' if self.tag['guessed'] else '')
-                  + f', time limit {self.tag["seconds"]:g} s', flush=True)
+                  + f', time limit {self.tag["seconds"]:g} s')
 
     def tag_people(self):
         return [p for p in self.participants if p.addr in self.peers and p.car_id is not None]
@@ -854,9 +890,8 @@ class Relay:
                 w.bits(0, 8)
             self.send_all(q, [w])
         if not quiet:
-            print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: tag {why}: '
-                  + ' '.join(f'{self.who(p)}={"It" if t["buckets"].get(p.index) == self.TAG_IT else "-"}' for p in people),
-                  flush=True)
+            self.log(f'event {self.event_no}: tag {why}: '
+                  + ' '.join(f'{self.who(p)}={"It" if t["buckets"].get(p.index) == self.TAG_IT else "-"}' for p in people))
 
     def tag_assign(self):
         t, people = self.tag, self.tag_people()
@@ -890,10 +925,10 @@ class Relay:
         if self.event_state != 'racing' or self.event_due <= now:
             return
         if t['name'] == 'Infection' and len(people) > 1 and len(its) == len(people):
-            print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: everybody is infected', flush=True)
+            self.log(f'event {self.event_no}: everybody is infected')
             self.event_due = now
         elif t['end_at'] is not None and now >= t['end_at'] + self.EVENT_END_DELAY_MS:
-            print(f'{time.strftime("%H:%M:%S")} event {self.event_no}: time limit ({t["seconds"]:g} s)', flush=True)
+            self.log(f'event {self.event_no}: time limit ({t["seconds"]:g} s)')
             self.event_due = now
 
     def on_tag_collision(self, peer, fields):
@@ -953,7 +988,7 @@ class Relay:
                 try:
                     self.traffic.tick()
                 except Exception as e:
-                    print(f'{time.strftime("%H:%M:%S")} traffic tick: {type(e).__name__}: {e}', flush=True)
+                    self.log(f'traffic tick: {type(e).__name__}: {e}')
 
     def on_request_ownership(self, peer, o):
         """A console asks to own one of the server's objects (the leader: GameOptions, to set up an event). Granted
@@ -1016,7 +1051,7 @@ class Relay:
     def ask_full_weather(self, peer):
         self.weather_asked = self.now()
         self.send(peer, [nerd.BitWriter().bits(nerd.REQUEST_FULL_WEATHER, 7)], sequenced=True)
-        print(f'{time.strftime("%H:%M:%S")} weather: asked peer {peer.index} for its weather', flush=True)
+        self.log(f'weather: asked peer {peer.index} for its weather')
 
     def weather_ms(self, ms, hold):
         return int(min(max(ms + hold, WEATHER_MIN_MS), WEATHER_MAX_MS))
@@ -1056,8 +1091,8 @@ class Relay:
             return f'{NAMES[msg]} {parts} (not usable: ignored)'
         if msg == nerd.FULL_WEATHER:
             a, p = parts
-            print(f'{time.strftime("%H:%M:%S")} weather from peer {peer.index}: atmosphere {a}, now {fields[2][2]}; '
-                  f'precipitation {p}, now {fields[3][2]}', flush=True)
+            self.log(f'weather from peer {peer.index}: atmosphere {a}, now {fields[2][2]}; '
+                  f'precipitation {p}, now {fields[3][2]}')
             if self.weather is not None:
                 return 'FullWeather (already have the weather)'
             # Everyone starts at the sending console's targets (its own weather jumps there too).
@@ -1106,6 +1141,9 @@ class Relay:
         self.send(peer, [nerd.time_sync(peer.sync_index, self.now()), nerd.sync_done(OWN_ATTEMPT)])
         peer.sync_index += 1
         world = [self.server_object(peer, 7, SESSION_HOST[0], SESSION_HOST[1], self.session_host_payload(), type=0)]
+        if self.rt:                          # the trip's state (Initialising until roadtrip.tick sends it)
+            world.append(self.server_object(peer, 7, roadtrip.ROUTER, roadtrip.SYNCED_ID,
+                                            roadtrip.synced_vars(State=roadtrip.INITIALISING), type=roadtrip.SYNCED_TYPE))
         if self.weather is not None:
             world.append(self.server_object(peer, 7, nerd.WEATHER_ROUTER, 0, nerd.weather_vars(self.weather)))
         for owner, msg, o in self.history:
@@ -1160,10 +1198,10 @@ class Relay:
             if why:
                 self.strangers += 1
                 if self.strangers <= 5 or self.strangers % 100 == 0:
-                    print(f'{time.strftime("%H:%M:%S")} [{addr[0]}]:{addr[1]} ignored ({why}; {self.strangers} so far)', flush=True)
+                    self.log(f'[{addr[0]}]:{addr[1]} ignored ({why}; {self.strangers} so far)')
                 return [f'ignored: {why}'], None
             if not self.free:
-                print(f'{time.strftime("%H:%M:%S")} [{addr[0]}]:{addr[1]} refused: the session is full', flush=True)
+                self.log(f'[{addr[0]}]:{addr[1]} refused: the session is full')
                 return ['refused: the session is full'], None
             peer = self.peers[addr] = Peer(addr, self.free.pop(0), next(self.joins))
         peer.last_seen = time.monotonic()
@@ -1201,7 +1239,7 @@ class Relay:
                 resp = nerd.read_open_response(r)
                 notes.append(f'{name} reason {resp["reason"]}')
                 if resp['reason'] == 6 and not peer.synced:
-                    peer.synced = True
+                    peer.synced, peer.synced_at = True, time.monotonic()
                     notes.append(f'synced; sent the world ({self.on_synced(peer)} objects)')
             elif msg == 2:
                 notes.append(name)
@@ -1230,6 +1268,15 @@ class Relay:
                 if o['router'] == LOBBY_ROUTER:     # the lobby's objects belong to the server: an owner's changes
                     notes.append(self.on_lobby_update(peer, msg, o))
                     continue
+                if self.rt and (o['a'] or o['b']):
+                    # a Road Trip console's update of a server object it keeps itself (its RoadTripEventSelection):
+                    # not a console object of its own, so not passed on (FH2MP passes on only flags 0, 0)
+                    notes.append('(a server object: not passed on)')
+                    continue
+                if self.rt and msg == 8 and o['router'] == roadtrip.ROUTER:
+                    notes.append(self.rt.player_update(peer, o['payload']))
+                if self.rt and msg == 8 and o['router'] == nerd.PLAYER_ROUTER and o['payload'].pos >= 1000:
+                    self.rt.car_picked(peer)        # its car pick is a large update of its PlayerData (FH2MP)
                 if msg == 7:
                     self.seen.add(key)
                 if msg == 7 and o['router'] == 3:
@@ -1313,8 +1360,16 @@ class Relay:
                     notes.append(self.on_weather(peer, msg, fields))
                 elif msg == nerd.MSG_READY_REQUEST:
                     notes.append(f'{name} ' + self.on_ready_request(peer, fields))
+                elif msg == nerd.MSG_REQUEST_RACE and self.rt:
+                    notes.append(f'{name} (a Road Trip: the server starts its events)')
                 elif msg == nerd.MSG_REQUEST_RACE:
                     notes.append(f'{name} ' + self.on_request_race(peer))
+                elif msg == roadtrip.MSG_VOTE and self.rt:
+                    notes.append(f'{name} {fields[1][2]} ' + self.rt.vote(peer, fields[1][2]))
+                elif msg == roadtrip.MSG_CONFIGURED and self.rt:
+                    notes.append(f'{name} ' + self.rt.on_configured(peer, fields))
+                elif msg == roadtrip.MSG_SELECTED_NEXT and self.rt:
+                    notes.append(f'{name} {fields[0][2]}')
                 elif msg == self.MSG_TAG_COLLISION:
                     notes.append(f'{name} ' + self.on_tag_collision(peer, fields))
                 elif msg in TRAFFIC:
@@ -1385,46 +1440,26 @@ class Relay:
             reply = self.send(peer, out)
         return notes, reply
 
-    def run(self):
-        while True:
+    def datagram(self, data, addr):
+        """One game packet from the hub (Hub.run): read, answered, logged."""
+        with self.mu:
+            self.n += 1
             try:
-                data, addr = self.sock.recvfrom(65536)
-            except ConnectionResetError:     # Windows: a send of ours reached a closed port (a console left)
-                continue
-            if data.startswith(b'FH2N?'):    # a local server asks for the players' gamertags
-                with self.mu:
-                    reply = b'FH2N!' + json.dumps(self.names, ensure_ascii=True).encode()
-                try:
-                    self.sock.sendto(reply[:1400], addr)
-                except OSError:
-                    pass
-                continue
-            if data.startswith(b'FH2O?'):    # Horizon Connect's server list asks whether this server is up
-                with self.mu:
-                    info = {'players': len(self.peers), 'max': MAX_PLAYERS - 1 - (1 if self.mirror is not None else 0)}
-                try:
-                    self.sock.sendto(b'FH2O!' + json.dumps(info).encode(), addr)
-                except OSError:
-                    pass
-                continue
-            if len(data) > MAX_PACKET:
-                continue
-            with self.mu:
-                self.n += 1
-                try:
-                    notes, reply = self.handle(data, addr)
-                except Exception as e:           # never let one packet stop the relay
-                    notes, reply = [f'error {type(e).__name__}: {e}'], None
-            rec = {'n': self.n, 'time': time.time(), 'from': f'[{addr[0]}]:{addr[1]}', 'hex': data.hex(), 'what': ' | '.join(notes)}
-            if reply:
-                rec['reply'] = reply.hex()
-            routine = all(x in ('CarPredictionFull', 'MsgCarCollision') for x in notes[1:])
-            if not routine:                  # the cars would fill the log; they are counted instead
-                with self.lock, open(os.path.join(self.out_dir, 'udp.jsonl'), 'a', encoding='utf-8') as f:
-                    f.write(json.dumps(rec) + '\n')
-            quiet = all(x in ('Ping', 'Pong', 'CarPredictionFull', 'MsgCarCollision') or x.startswith('peer ') for x in notes) and self.n > 30
-            if not quiet or self.n % 500 == 0:
-                print(f'{time.strftime("%H:%M:%S")} udp #{self.n} [{addr[0]}]:{addr[1]} {len(data)} bytes: {rec["what"]}', flush=True)
+                notes, reply = self.handle(data, addr)
+            except Exception as e:           # never let one packet stop the relay
+                notes, reply = [f'error {type(e).__name__}: {e}'], None
+        rec = {'n': self.n, 'time': time.time(), 'from': f'[{addr[0]}]:{addr[1]}', 'hex': data.hex(), 'what': ' | '.join(notes)}
+        if self.kind != 'freeroam':
+            rec['session'] = self.kind
+        if reply:
+            rec['reply'] = reply.hex()
+        routine = all(x in ('CarPredictionFull', 'MsgCarCollision') for x in notes[1:])
+        if not routine:                      # the cars would fill the log; they are counted instead
+            with self.lock, open(os.path.join(self.out_dir, 'udp.jsonl'), 'a', encoding='utf-8') as f:
+                f.write(json.dumps(rec) + '\n')
+        quiet = all(x in ('Ping', 'Pong', 'CarPredictionFull', 'MsgCarCollision') or x.startswith('peer ') for x in notes) and self.n > 30
+        if not quiet or self.n % 500 == 0:
+            self.log(f'udp #{self.n} [{addr[0]}]:{addr[1]} {len(data)} bytes: {rec["what"]}')
 
     def mirror_cars(self):
         """The mirror's car messages, each sent back to its console once its delay is up."""
@@ -1453,8 +1488,10 @@ class Relay:
                 try:
                     self.weather_tick()
                     self.event_tick()
+                    if self.rt:
+                        self.rt.tick()
                 except Exception as e:           # never let one bad value stop the pings
-                    print(f'{time.strftime("%H:%M:%S")} tick: {type(e).__name__}: {e}', flush=True)
+                    self.log(f'tick: {type(e).__name__}: {e}')
 
 
 class TrafficHost:
@@ -1479,15 +1516,118 @@ class TrafficHost:
         return self.r.who(p)
 
     def log(self, text):
-        print(f'{time.strftime("%H:%M:%S")} {text}', flush=True)
+        self.r.log(text)
+
+
+def open_socket(host, port):
+    """The game port. host '127.0.0.1' (the default): only this PC - its own console and the playit agent, which
+    brings the friends' packets from 127.x addresses. '::' (LAN play): every address, IPv4 too (as ::ffff:a.b.c.d)."""
+    if ':' in host:
+        sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+    else:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind((host, port))
+    sim = netsim.load(os.path.dirname(os.path.abspath(__file__)))
+    if sim:                                  # testing only: a bad line to the players who come through the tunnel
+        sock = netsim.SimSocket(sock, sim)
+        print(f'TEST: simulated internet for tunnel players: {sim["delay"] * 1000:.0f} ms + up to '
+              f'{sim["jitter"] * 1000:.0f} ms each way, {sim["loss"]:.0%} of packets lost each way', flush=True)
+    return sock
+
+
+class Hub:
+    """The game port serves two sessions side by side: the private free roam and a Road Trip. Each is a Relay
+    of its own (players, objects, events, weather, traffic); a console belongs to the one its OpenConnection
+    asks for (its lobby type: 1 Road Trip, 2 free roam), as FH2MP's hub routes consoles to its worlds. A console
+    that goes from one to the other comes with a new OpenConnection from the same address: it leaves the first."""
+
+    def __init__(self, sock, worlds):
+        self.sock, self.worlds = sock, worlds        # kind -> Relay
+        self.where = {}                              # address -> kind
+
+    @staticmethod
+    def lobby_type(data):
+        """The lobby type an OpenConnection asks for (None: not an OpenConnection)."""
+        try:
+            p = nerd.parse(data)
+            if not p:
+                return None
+            hdr, r = p
+            if hdr['id'] != 0 or r.left() < 7 or r.bits(7) != 0:
+                return None
+            return nerd.read_open_connection(r)['a']
+        except Exception:
+            return None
+
+    def route(self, data, addr):
+        kind = self.where.get(addr)
+        lt = self.lobby_type(data)
+        if lt is not None:
+            want = 'roadtrip' if lt == roadtrip.LOBBY_TYPE else 'freeroam'
+            if kind and kind != want:
+                old = self.worlds[kind]
+                with old.mu:
+                    peer = old.peers.get(addr)
+                    if peer:
+                        old.drop(peer, f'went to the {"Road Trip" if want == "roadtrip" else "free roam"} session')
+            if kind != want:
+                self.worlds[want].log(f'[{addr[0]}]:{addr[1]} comes in (OpenConnection, lobby type {lt})')
+            kind = self.where[addr] = want
+        if kind is None:
+            kind = 'freeroam'                        # not a console we know: the free roam session ignores it
+        return self.worlds[kind]
+
+    def run(self):
+        while True:
+            try:
+                data, addr = self.sock.recvfrom(65536)
+            except ConnectionResetError:     # Windows: a send of ours reached a closed port (a console left)
+                continue
+            if data.startswith(b'FH2N?'):    # a local server asks for the players' gamertags
+                names = {}
+                for w in self.worlds.values():
+                    with w.mu:
+                        names.update(w.names)
+                try:
+                    self.sock.sendto((b'FH2N!' + json.dumps(names, ensure_ascii=True).encode())[:1400], addr)
+                except OSError:
+                    pass
+                continue
+            if data.startswith(b'FH2O?'):    # Horizon Connect's server list asks whether this server is up
+                info = {}
+                for kind, w in self.worlds.items():
+                    with w.mu:
+                        n = len([p for p in w.peers.values() if not p.is_bot])
+                    info['players' if kind == 'freeroam' else kind] = n
+                fr = self.worlds['freeroam']
+                info['max'] = MAX_PLAYERS - 1 - (1 if fr.mirror is not None else 0)
+                try:
+                    self.sock.sendto(b'FH2O!' + json.dumps(info).encode(), addr)
+                except OSError:
+                    pass
+                continue
+            if len(data) > MAX_PACKET:
+                continue
+            if len(self.where) > 4096:       # addresses of consoles long gone
+                self.where = {a: k for a, k in self.where.items() if a in self.worlds[k].peers}
+            self.route(data, addr).datagram(data, addr)
 
 
 def start(out_dir, lock, port=5101, host='127.0.0.1', mirror=None, leader_xuid=None, start_hour=10.0, traffic_models=(),
-          drivatar_names=(), drivatar_cars=None):
-    relay = Relay(out_dir, lock, port, host, mirror, leader_xuid, start_hour, traffic_models, drivatar_names, drivatar_cars)
-    threading.Thread(target=relay.traffic_loop, daemon=True).start()
-    threading.Thread(target=relay.run, daemon=True).start()
+          drivatar_names=(), drivatar_cars=None, gamedb=None):
+    sock = open_socket(host, port)
+    free = Relay(out_dir, lock, sock, 'freeroam', mirror, leader_xuid, start_hour, traffic_models, drivatar_names,
+                 drivatar_cars)
+    trip = Relay(out_dir, lock, sock, 'roadtrip', None, None, start_hour, traffic_models, gamedb=gamedb)
+    hub = Hub(sock, {'freeroam': free, 'roadtrip': trip})
+    print(f'fh2srv game UDP (relay) on [{host}]:{port}: free roam and Road Trip sessions'
+          + (f', leader: player {leader_xuid} when present' if leader_xuid else '')
+          + ('' if gamedb else '; no game database, so Road Trips have no events'), flush=True)
+    for relay in (free, trip):
+        threading.Thread(target=relay.traffic_loop, daemon=True).start()
+        threading.Thread(target=relay.keepalive, daemon=True).start()
     if mirror is not None:
-        threading.Thread(target=relay.mirror_cars, daemon=True).start()
-    threading.Thread(target=relay.keepalive, daemon=True).start()
-    return relay
+        threading.Thread(target=free.mirror_cars, daemon=True).start()
+    threading.Thread(target=hub.run, daemon=True).start()
+    return free

@@ -11,6 +11,7 @@
 // texts are German or English, following the game's language (TR()).
 //
 //   list page   each saved server                          online · N players / can't be reached (pinged)
+//                 its Road Trip                            N on a Road Trip / A: start one
 //               (or "No servers yet" when there are none)
 //               Add server                                 ›
 //               Host a server                              ›
@@ -18,7 +19,7 @@
 //   edit page   Address (A pastes the clipboard; filled in by itself when the clipboard holds one),
 //               Name (optional), Save, Cancel, [Delete server]
 //   host page   the first time: Set up hosting (playit.gg's claim page opens in the browser)
-//               then: Start the server and join, Address for friends (A copies it), Stop the server
+//               then: Start the server and join, Start a Road Trip, Address for friends (A copies it), Stop the server
 //
 // Input: the page's own button handler (VideoOptions vtable +0x578) is hooked so A and X are ours (the game's A
 // would accept and close the page); Y arrives through the page's "reset to defaults" slot. The game's list
@@ -26,7 +27,8 @@
 //
 // One of our pages is open at a time; moving between them closes the current one and opens the next as soon as
 // the pause menu is free again (so nothing goes stale and nothing stacks). Joining closes the page and starts
-// the game's own "Private Free Roam Online" (the pause menu's online_private_freeroam transition).
+// the game's own "Private Free Roam Online" (the pause menu's online_private_freeroam transition), or its private
+// Road Trip (online_private_roadtrip): the host's server runs both sessions side by side (relay.py's Hub).
 
 #include <stdint.h>
 #include <stdarg.h>
@@ -48,6 +50,11 @@ enum {
   PAGE_FIRE_TRANSITION = 0x1422f10,      // (page, transition id): what the pause tiles call
   PRIVATE_FREEROAM_ID = 0x352e2a8,       // the "online_private_freeroam" transition id (+0x10 of its global)
   PRIVATE_FREEROAM_TILE = 0xde7e20,      // lea rdx, [PRIVATE_FREEROAM_ID] in that tile's handler
+  PRIVATE_ROADTRIP_ID = 0x352f1f8,       // the "online_private_roadtrip" transition id (+0x10 of its global 0x352f1e8)
+  PRIVATE_ROADTRIP_TILE = 0xde79b7,      // lea rdx, [PRIVATE_ROADTRIP_ID] in that tile's handler (140DE7980)
+  // That handler first calls 1409D17E0(*[0x34D5C58], 1, 1, 1) - three fields of the online-mode object
+  // (+0x1D8, +0x1DC, +0x1E0); the free roam tile does the same with 2, 1, 1 after its transition.
+  ONLINE_MODE_SET = 0x9d17e0, ONLINE_MODE_OBJECT = 0x34d5c58,
 };
 
 typedef struct {
@@ -84,11 +91,12 @@ static void menu_key_load(void) {
 #define PAD_VIEW 0x20
 #define PAGE_POOL 100           // page files exist before the game starts (it doesn't see files added later)
 #define MAX_SERVERS 16
-#define MAX_ROWS 20
+#define MAX_ROWS 40
 
 enum { PAGE_NONE, PAGE_LIST, PAGE_EDIT, PAGE_HOST, PAGE_JOIN };
 enum { ROW_OWN, ROW_SERVER, ROW_ADD, ROW_HOST, ROW_NAME, ROW_ADDRESS, ROW_SAVE, ROW_CANCEL, ROW_DELETE,
-       ROW_STATUS, ROW_HOSTADDR, ROW_HOSTTOGGLE, ROW_OWNNAME, ROW_SETUP, ROW_HOSTJOIN, ROW_EMPTY, ROW_UPDATE, ROW_AGENTGONE, ROW_NEWAGENT };
+       ROW_STATUS, ROW_HOSTADDR, ROW_HOSTTOGGLE, ROW_OWNNAME, ROW_SETUP, ROW_HOSTJOIN, ROW_EMPTY, ROW_UPDATE, ROW_AGENTGONE, ROW_NEWAGENT,
+       ROW_ROADTRIP, ROW_HOSTROADTRIP };
 
 typedef struct { wchar_t name[64], address[128]; } Server;
 static Server g_servers[MAX_SERVERS];
@@ -97,7 +105,8 @@ static wchar_t g_ownName[64];
 
 static UiAction g_pauseInitNext, g_pauseUpdateNext, g_videoResetNext;
 static void *g_pausePage, *g_padSeen, *g_page;          // g_page: the page of ours that is open (compared only)
-static int g_padHeld = 1, g_menuReady, g_canStartOnline, g_pageKind, g_next, g_pageHeld = 1;
+static int g_padHeld = 1, g_menuReady, g_canStartOnline, g_canStartRoadTrip, g_pageKind, g_next, g_pageHeld = 1;
+static int g_joinRoadTrip;   // the join that is under way is a Road Trip's
 static int g_rowKind[MAX_ROWS], g_rowServer[MAX_ROWS], g_rows;
 static wchar_t g_value[MAX_ROWS][160];                  // what each row shows on its right
 static void *g_items[MAX_ROWS];                         // ... as the game's text list
@@ -327,7 +336,7 @@ static int write_page(LONG n, const wchar_t *title, const RowSpec *rows, int cou
 // ---- is a server up? (its relay answers "FH2O?" with "FH2O!{players, max}"; relay.py since 0.4) ----------
 
 enum { PING_UNKNOWN, PING_CHECKING, PING_UP, PING_DOWN };
-typedef struct { wchar_t address[128]; volatile LONG state, players, max; } Ping;
+typedef struct { wchar_t address[128]; volatile LONG state, players, max, roadtrip; } Ping;
 static Ping g_ping[MAX_SERVERS + 1];      // the list's servers, and [MAX_SERVERS] = this PC's own
 static volatile LONG g_pingBusy;
 static ULONGLONG g_pingAt;
@@ -366,10 +375,12 @@ static DWORD WINAPI ping_thread(LPVOID unused) {
       buf[n] = 0;
       for (int i = 0; i <= MAX_SERVERS; i++) {
         if (!have[i] || answered[i] || to[i].sin_addr.s_addr != from.sin_addr.s_addr || to[i].sin_port != from.sin_port) continue;
-        int players = 0, max = 0; const char *p;
+        int players = 0, max = 0, roadtrip = -1; const char *p;   // roadtrip: -1 = a server without Road Trips (before 1.4)
         if ((p = strstr(buf, "\"players\":"))) players = atoi(p + 10);
         if ((p = strstr(buf, "\"max\":"))) max = atoi(p + 6);
+        if ((p = strstr(buf, "\"roadtrip\":"))) roadtrip = atoi(p + 11);
         InterlockedExchange(&g_ping[i].players, players); InterlockedExchange(&g_ping[i].max, max);
+        InterlockedExchange(&g_ping[i].roadtrip, roadtrip);
         InterlockedExchange(&g_ping[i].state, PING_UP); answered[i] = 1;
       }
     }
@@ -391,6 +402,15 @@ static void ping_servers(void) {
   _snwprintf(g_ping[MAX_SERVERS].address, 128, L"127.0.0.1:%d", g_localPort);
   HANDLE t = CreateThread(NULL, 0, ping_thread, NULL, 0, NULL);
   if (t) CloseHandle(t); else InterlockedExchange(&g_pingBusy, 0);
+}
+
+static void roadtrip_text(const Ping *p, wchar_t *out, int n) {
+  if (!p || p->state == PING_UNKNOWN || p->state == PING_CHECKING) _snwprintf(out, n, L"%ls", TR(L"wird geprüft …", L"checking…"));
+  else if (p->state == PING_DOWN) _snwprintf(out, n, L"%ls", TR(L"nicht erreichbar", L"can't be reached"));
+  else if (p->roadtrip < 0) _snwprintf(out, n, L"%ls", TR(L"Server zu alt für Road Trips", L"server too old for Road Trips"));
+  else if (p->roadtrip == 0) _snwprintf(out, n, L"%ls", TR(L"A: Road Trip starten", L"A: start a Road Trip"));
+  else if (p->roadtrip == 1) _snwprintf(out, n, L"%ls", TR(L"1 Spieler unterwegs", L"1 player on the trip"));
+  else _snwprintf(out, n, TR(L"%ld Spieler unterwegs", L"%ld players on the trip"), p->roadtrip);
 }
 
 static void ping_text(const Ping *p, wchar_t *out, int n) {
@@ -430,6 +450,11 @@ static void row_text(int i, wchar_t *out, int n) {
   case ROW_OWN: _snwprintf(out, n, L"%ls", g_hostState == 3 ? TR(L"Online – A: beitreten", L"Online – A: join")
                                          : g_hostState > 0 ? host_state_text() : TR(L"Offline – A: starten", L"Offline – A: start")); break;
   case ROW_SERVER: ping_text(ping_for(g_servers[g_rowServer[i]].address), out, n); break;
+  case ROW_ROADTRIP: roadtrip_text(ping_for(g_servers[g_rowServer[i]].address), out, n); break;
+  case ROW_HOSTROADTRIP:
+    if (g_hostState == 3) roadtrip_text(&g_ping[MAX_SERVERS], out, n);
+    else _snwprintf(out, n, L"%ls", g_hostState > 0 ? host_state_text() : L"›");
+    break;
   case ROW_EMPTY: _snwprintf(out, n, L"%ls", TR(L"A: Server hinzufügen", L"A: add a server")); break;
   case ROW_ADD: case ROW_HOST: case ROW_SAVE: case ROW_CANCEL: _snwprintf(out, n, L"›"); break;
   case ROW_DELETE: _snwprintf(out, n, L"%ls", g_deleteArmed == g_editIndex ? TR(L"Nochmal A = löschen", L"A again = delete") : L"›"); break;
@@ -478,9 +503,11 @@ static int window_focused(void) {
   return id == GetCurrentProcessId();
 }
 
+static int g_lastMode = -2;   // the UI mode pause_free saw last (for the log when F12 doesn't open the page)
 static int pause_free(void *page) {   // free roam's pause menu, with nothing on top of it
   unsigned char *p = page;
   void *behavior = p ? *(void **)(p + 0x310) : NULL;
+  g_lastMode = -2;
   if (!g_menuReady || !behavior || !*((unsigned char *)behavior + 0x78) || *(void **)(p + 0x2a0)) return 0;
   void *manager = *(void **)(g_game + UI_MODE_MANAGER);
   if (!manager) return 0;
@@ -491,7 +518,16 @@ static int pause_free(void *page) {   // free roam's pause menu, with nothing on
     ((UiAction)(*(void ***)context.counter)[0])(context.counter);
     if (InterlockedDecrement((volatile LONG *)((unsigned char *)context.counter + 12)) == 0) ((UiAction)(*(void ***)context.counter)[1])(context.counter);
   }
+  g_lastMode = mode;
   return mode == 2;
+}
+
+// Why F12 didn't open the page (logged once per press): to find what the pause menu looks like online.
+static void pause_why(void *page) {
+  unsigned char *p = page;
+  void *behavior = p ? *(void **)(p + 0x310) : NULL;
+  logf("menu: not opened: ready %d, behavior %p (+0x78 = %d), page on top %p, UI mode %d (free roam is 2)",
+       g_menuReady, behavior, behavior ? *((unsigned char *)behavior + 0x78) : -1, p ? *(void **)(p + 0x2a0) : NULL, g_lastMode);
 }
 
 static void visual_set(void *visual, unsigned key, void *value) {
@@ -587,6 +623,12 @@ static int open_page(void *pause, int kind) {
       _snwprintf(text, 700, TR(L"Adresse: %ls\nA: beitreten   X: bearbeiten   Y: löschen",
                                L"Address: %ls\nA: join   X: edit   Y: delete"), g_servers[i].address);
       add_row(rows, &n, ROW_SERVER, i, g_servers[i].name, text);
+      wchar_t label[96];
+      _snwprintf(label, 96, L"      %ls", TR(L"Road Trip", L"Road Trip"));
+      _snwprintf(text, 700, TR(L"Road Trip auf %ls: zusammen abstimmen, wohin es geht, hinfahren und dort vier Events fahren. Läuft dort schon einer, kommst du dazu.\nA: Road Trip beitreten",
+                               L"Road Trip on %ls: vote together where to go, drive there and race four events. If one is running there, you join it.\nA: join the Road Trip"),
+                 g_servers[i].name);
+      add_row(rows, &n, ROW_ROADTRIP, i, label, text);
     }
     if (!g_serverCount)
       add_row(rows, &n, ROW_EMPTY, -1, TR(L"Noch keine Server", L"No servers yet"),
@@ -629,6 +671,9 @@ static int open_page(void *pause, int kind) {
       add_row(rows, &n, ROW_HOSTJOIN, -1, TR(L"Server starten und beitreten", L"Start the server and join"),
               TR(L"A: deinen Server starten (falls er noch nicht läuft) und gleich beitreten – die Private Freie Fahrt Online beginnt.",
                  L"A: start your server (unless it runs) and join right away – Private Free Roam Online begins."));
+      add_row(rows, &n, ROW_HOSTROADTRIP, -1, TR(L"Road Trip starten und beitreten", L"Start a Road Trip and join"),
+              TR(L"A: deinen Server starten (falls er noch nicht läuft) und einen Road Trip beginnen. Deine Freunde kommen über „Road Trip“ unter deinem Server dazu. Die freie Fahrt läuft daneben weiter.",
+                 L"A: start your server (unless it runs) and begin a Road Trip. Your friends join it with \"Road Trip\" under your server. The free roam goes on next to it."));
       add_row(rows, &n, ROW_HOSTADDR, -1, TR(L"Adresse für Freunde", L"Address for friends"),
               TR(L"Schick diese Adresse deinen Freunden (z. B. über Discord); sie fügen sie bei „Server hinzufügen“ ein. A: kopieren.",
                  L"Send this address to your friends (e.g. on Discord); they add it under \"Add server\". A: copy it."));
@@ -694,10 +739,10 @@ static void open_add(void) {
   }
 }
 
-static void join_address(const wchar_t *address) {
+static void join_address(const wchar_t *address, int roadtrip) {
   if (address && !online_set_join(address)) return;
   if (!address) online_set_join(L"");
-  g_joinRequested = 1;
+  g_joinRequested = 1; g_joinRoadTrip = roadtrip;
   close_page(PAGE_JOIN);
 }
 
@@ -708,15 +753,24 @@ static void action_a(int row) {
   case ROW_NEWAGENT: online_new_agent(); break;
   case ROW_HOSTJOIN:
   case ROW_OWN:
-    if (g_hostState == 3) { join_address(NULL); break; }
-    if (g_hostState <= 0) { g_startOwn = 1; online_host(); }
+  case ROW_HOSTROADTRIP: {
+    int trip = g_rowKind[row] == ROW_HOSTROADTRIP;
+    if (trip && !g_canStartRoadTrip) { say(row, TR(L"Mit dieser Spielversion nicht möglich", L"Not possible with this game version")); break; }
+    if (g_hostState == 3) { join_address(NULL, trip); break; }
+    if (g_hostState <= 0) { g_startOwn = trip ? 2 : 1; online_host(); }
     break;
-  case ROW_SERVER: {
+  }
+  case ROW_SERVER:
+  case ROW_ROADTRIP: {
+    int trip = g_rowKind[row] == ROW_ROADTRIP;
     Server *s = &g_servers[g_rowServer[row]];
+    if (trip && !g_canStartRoadTrip) { say(row, TR(L"Mit dieser Spielversion nicht möglich", L"Not possible with this game version")); break; }
+    const Ping *p = ping_for(s->address);
+    if (trip && p && p->state == PING_UP && p->roadtrip < 0) { say(row, TR(L"Der Host braucht Horizon Connect 1.4", L"The host needs Horizon Connect 1.4")); break; }
     if (!online_set_join(s->address)) { say(row, TR(L"Adresse nicht gefunden – prüfen", L"Address not found – check it")); break; }
     wchar_t address[128]; wcscpy(address, s->address);
     server_to_front(address);
-    join_address(address);
+    join_address(address, trip);
     break;
   }
   case ROW_ADD: case ROW_EMPTY: open_add(); break;
@@ -779,14 +833,14 @@ static void action_a(int row) {
 
 static void action_x(int row) {   // edit
   if (row < 0 || g_pageKind != PAGE_LIST) return;
-  if (g_rowKind[row] != ROW_SERVER) return;
+  if (g_rowKind[row] != ROW_SERVER && g_rowKind[row] != ROW_ROADTRIP) return;
   g_editIndex = g_rowServer[row];
   wcscpy(g_editName, g_servers[g_editIndex].name); wcscpy(g_editAddress, g_servers[g_editIndex].address);
   close_page(PAGE_EDIT);
 }
 
 static void action_y(int row) {   // delete (asks once more)
-  if (row < 0 || g_pageKind != PAGE_LIST || g_rowKind[row] != ROW_SERVER) return;
+  if (row < 0 || g_pageKind != PAGE_LIST || (g_rowKind[row] != ROW_SERVER && g_rowKind[row] != ROW_ROADTRIP)) return;
   int i = g_rowServer[row];
   if (g_deleteArmed != i) { g_deleteArmed = i; say(row, TR(L"Nochmal Y = löschen", L"Y again = delete")); return; }
   servers_load();
@@ -841,7 +895,7 @@ static void page_update(void *pause) {
   }
   if (g_pendingA) { g_pendingA = 0; logf("menu: A on row %d", g_cursor); action_a(g_cursor); }
   if (g_pendingX) { g_pendingX = 0; logf("menu: X on row %d", g_cursor); action_x(g_cursor); }
-  if (g_page && g_startOwn && g_hostState == 3) { g_startOwn = 0; join_address(NULL); }
+  if (g_page && g_startOwn && g_hostState == 3) { int trip = g_startOwn == 2; g_startOwn = 0; join_address(NULL, trip); }
   // the host page right after the first setup: show Start and the address
   if (g_page && g_pageKind == PAGE_HOST && !g_hostPageSetUp && host_set_up() && !g_agentDeleted && !g_closeRequested) close_page(PAGE_HOST);
   // the agent turned out to be deleted while the page showed Start: show "Agent deleted" / "Set up a new one"
@@ -860,9 +914,11 @@ static void sample_pause_input(void *page, int initial) {
   void *selected = NULL; unsigned state = pad_buttons(&selected);
   int focus = window_focused();
   int down = (state & PAD_VIEW) == PAD_VIEW || (g_menuKey && (GetAsyncKeyState(g_menuKey) & 0x8000));
-  if (!initial && g_pausePage == page && selected == g_padSeen && !g_padHeld && down && focus && !g_page && pause_free(page)) {
-    logf("menu: opening HORIZON CONNECT");
-    g_next = PAGE_LIST; g_nextAt = GetTickCount64();
+  if (!initial && g_pausePage == page && selected == g_padSeen && !g_padHeld && down && focus && !g_page) {
+    if (pause_free(page)) {
+      logf("menu: opening HORIZON CONNECT");
+      g_next = PAGE_LIST; g_nextAt = GetTickCount64();
+    } else pause_why(page);
   }
   g_pausePage = page; g_padSeen = selected; g_padHeld = !focus || down;
 }
@@ -882,10 +938,16 @@ static void hook_pause_update(void *page) {
     int next = g_next; g_next = PAGE_NONE;
     if (next == PAGE_JOIN) {
       pause_restore();
-      if (g_canStartOnline) {
+      if (g_joinRoadTrip && g_canStartRoadTrip) {
+        logf("menu: starting a private Road Trip (game traffic to %ls)", g_joinAddress[0] ? g_joinAddress : L"this PC's server");
+        void *mode = *(void **)(g_game + ONLINE_MODE_OBJECT);   // as the game's own Road Trip tile does first
+        if (mode) ((void (*)(void *, int, int, char))(g_game + ONLINE_MODE_SET))(mode, 1, 1, 1);
+        ((void (*)(void *, void *))(g_game + PAGE_FIRE_TRANSITION))(page, g_game + PRIVATE_ROADTRIP_ID);
+      } else if (g_canStartOnline) {
         logf("menu: starting Private Free Roam Online (game traffic to %ls)", g_joinAddress[0] ? g_joinAddress : L"this PC's server");
         ((void (*)(void *, void *))(g_game + PAGE_FIRE_TRANSITION))(page, g_game + PRIVATE_FREEROAM_ID);
       }
+      g_joinRoadTrip = 0;
     } else if (!open_page(page, next)) pause_return();
   } else if (!g_page && g_next == PAGE_NONE && g_hiddenPause && g_pauseFade != 2) pause_return();
   pause_tick();
@@ -918,6 +980,11 @@ static int menu_install(const wchar_t *plugin_dir) {
   g_canStartOnline = !memcmp(g_game + PAGE_FIRE_TRANSITION, "\x48\x8b\x89\x10\x03\x00\x00\x80\x79\x78\x00\x74\x09\x48\x83\xc1\x60", 17) &&
                      !memcmp(g_game + PRIVATE_FREEROAM_TILE, "\x48\x8d\x15", 3) && PRIVATE_FREEROAM_TILE + 7 + disp == PRIVATE_FREEROAM_ID;
   if (!g_canStartOnline) logf("menu: unexpected game code; joining won't start the online free roam by itself");
+  memcpy(&disp, g_game + PRIVATE_ROADTRIP_TILE + 3, 4);
+  g_canStartRoadTrip = g_canStartOnline && !memcmp(g_game + PRIVATE_ROADTRIP_TILE, "\x48\x8d\x15", 3) &&
+                       PRIVATE_ROADTRIP_TILE + 7 + disp == PRIVATE_ROADTRIP_ID &&
+                       !memcmp(g_game + ONLINE_MODE_SET, "\x44\x89\x81\xd8\x01\x00\x00\x89\x91\xdc\x01\x00\x00\x44\x88\x89\xe0\x01\x00\x00\xc3", 21);
+  if (!g_canStartRoadTrip) logf("menu: unexpected game code; Road Trips can't be started from the menu");
   if (!menu_properties()) return 0;
   g_pauseInitNext = *(UiAction *)(g_game + SLOT_PAUSE_INIT);
   g_pauseUpdateNext = *(UiAction *)(g_game + SLOT_PAUSE_UPDATE);
