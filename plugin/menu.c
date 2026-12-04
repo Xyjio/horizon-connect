@@ -17,8 +17,8 @@
 //   an address on the clipboard (A saves it), My server (its page: start/stop, join, address for friends, name), the
 //   saved servers (a page each: join free roam / Road Trip, copy the address, rename, delete) and "Add server".
 //
-// The first time the server list opens after updating to 1.4, a page of tiles in front of it shows what's new
-// (once; A or B goes on to the list).
+// The first time the server list opens after updating to 1.4, a guide to click through comes first: one big tile
+// per step (A next, B back; B on the first step and A on the last go on to the list). Once.
 //
 // Every action is a row (A); B goes back. There are no hidden buttons.
 //
@@ -101,10 +101,12 @@ enum { PAGE_NONE, PAGE_LIST, PAGE_EDIT, PAGE_HOST, PAGE_JOIN, PAGE_SERVER, PAGE_
 enum { ROW_OWN, ROW_SERVER, ROW_ADD, ROW_HOST, ROW_NAME, ROW_ADDRESS, ROW_SAVE, ROW_CANCEL, ROW_DELETE,
        ROW_STATUS, ROW_HOSTADDR, ROW_HOSTTOGGLE, ROW_OWNNAME, ROW_SETUP, ROW_HOSTJOIN, ROW_EMPTY, ROW_UPDATE, ROW_AGENTGONE, ROW_NEWAGENT,
        ROW_FREEROAM, ROW_ROADTRIP, ROW_CLIP, ROW_HOSTMENU, ROW_COPYADDR, ROW_RENAME, ROW_SRVDELETE, ROW_KIND, ROW_INTRO };
-// What's new: shown once in front of the server list after an update that changed the menu ([menu] IntroSeen=).
+// A guide to click through (one step per page: A next, B back), shown once in front of the server list after an
+// update that changed the menu ([menu] IntroSeen=).
 #define INTRO_VERSION L"1.4"
-static wchar_t g_introNote[MAX_ROWS][160];   // an intro tile's short text (its status line)
-static int g_introNew[MAX_ROWS];             // the intro tile is about something new (orange NEW above its text)
+static wchar_t g_introNote[MAX_ROWS][400];   // the guide page's text (its tile's status line)
+static wchar_t g_introCount[96];             // its orange line: step n of m
+static int g_introStep;                      // the guide's page: 0 .. INTRO_STEPS - 1
 static int intro_due(void) {
   wchar_t seen[16] = L"";
   GetPrivateProfileStringW(L"menu", L"IntroSeen", L"", seen, 16, g_ini);
@@ -131,7 +133,7 @@ static void fire_transition(void *page, void *id);
 static void clip_text(wchar_t *out, int n);
 static wchar_t g_clipAddress[128];   // an address on the clipboard that isn't in the list yet (the list's "New:" row)
 static int g_rowKind[MAX_ROWS], g_rowServer[MAX_ROWS], g_rows;
-static wchar_t g_value[MAX_ROWS][160];                  // what each row shows on its right
+static wchar_t g_value[MAX_ROWS][400];                  // what each row shows on its right
 static void *g_items[MAX_ROWS];                         // ... as the game's text list
 static UiProperty g_props[2 * MAX_ROWS];                // Fh2RowN (int, always 0) and Fh2ItemsN (that list)
 static UiLink g_links[2 * MAX_ROWS];
@@ -227,7 +229,7 @@ static void row_value(int i, const wchar_t *text, int notify) {
   if (g_items[i] && !wcscmp(g_value[i], text)) return;
   void *items = make_items(text);
   if (!items) return;
-  wcsncpy(g_value[i], text, 159); g_value[i][159] = 0;
+  wcsncpy(g_value[i], text, 399); g_value[i][399] = 0;
   void *old = g_items[i]; g_items[i] = items; ui_release(old);
   if (notify && g_page) ((void (*)(void *, void *))(g_game + PROP_CHANGED))(g_page, &g_props[MAX_ROWS + i]);
 }
@@ -305,7 +307,7 @@ typedef struct { int kind, server; wchar_t label[96], help[600], icon[96]; } Row
 
 // How the page is laid out: rows (the settings list) or tiles side by side (as the pause menu's: the game's own
 // tile styles from Shared_TiledMenus.xaml, an icon or picture each, the live status at the bottom of each tile).
-enum { LAYOUT_ROWS, LAYOUT_TILES, LAYOUT_PICTURES };
+enum { LAYOUT_ROWS, LAYOUT_TILES, LAYOUT_PICTURES, LAYOUT_GUIDE };
 static int g_layout;
 #define TILE_ICON(name) L"/ForzaUI;component/Textures/Anthem/Icons/PauseMenu/" name L".png"
 #define TILE_PICTURE(name) L"/ForzaUI;component/Textures/Anthem/PauseMenuTileBackgrounds/" name L".png"
@@ -315,7 +317,8 @@ static int g_layout;
 // heading and its live status - a SpinnerControl bound like a row's value (Fh2ItemsN), drawn as text only.
 static void write_tiles(WBuf *b, const wchar_t *title, const RowSpec *rows, int count) {
   int pictures = g_layout == LAYOUT_PICTURES;
-  int w = pictures ? 520 : 268, h = pictures ? 300 : 380;
+  int guide = g_layout == LAYOUT_GUIDE;
+  int w = pictures ? 520 : guide ? 806 : 268, h = pictures ? 300 : guide ? 340 : 380;
   wb(b, L" Style=\"{StaticResource A_Style_ContentControl_DefaultButtonBar}\"/></ContentControl>\r\n"
         L"<Border Style=\"{StaticResource A_Style_Border_ScenePadding}\" SnapsToDevicePixels=\"True\" UseLayoutRounding=\"True\"><Grid x:Name=\"LayoutRoot\">\r\n"
         L"<Grid.Resources>\r\n"
@@ -643,7 +646,7 @@ static void count_text(int i, wchar_t *out, int n) {
   case ROW_SERVER: p = ping_for(g_servers[g_rowServer[i]].address); break;
   case ROW_OWN: case ROW_HOSTJOIN: if (g_hostState == 3) p = &g_ping[MAX_SERVERS]; break;
   }
-  if (g_rowKind[i] == ROW_INTRO) { _snwprintf(out, n, L"%ls", g_introNew[i] ? TR(L"NEU", L"NEW") : L" "); return; }
+  if (g_rowKind[i] == ROW_INTRO) { _snwprintf(out, n, L"%ls", g_introCount); return; }
   long players = !p || p->state != PING_UP ? 0 : trip ? p->roadtrip : p->players;
   if (players == 1) _snwprintf(out, n, L"%ls", TR(L"1 SPIELER", L"1 PLAYER"));
   else if (players > 1) _snwprintf(out, n, TR(L"%ld SPIELER", L"%ld PLAYERS"), players);
@@ -652,7 +655,7 @@ static void count_text(int i, wchar_t *out, int n) {
 
 static void refresh_rows(int notify) {
   for (int i = 0; i < g_rows; i++) {
-    wchar_t t[160]; row_text(i, t, 160); row_value(i, t, notify);
+    wchar_t t[400]; row_text(i, t, 400); row_value(i, t, notify);
     if (g_pageTiles && i < MAX_ROWS / 2) { count_text(i, t, 160); row_value(COUNT_ROW(i), t, notify); }
   }
 }
@@ -787,48 +790,51 @@ static int open_page(void *pause, int kind) {
   const wchar_t *title = L"HORIZON CONNECT", *a = TR(L"Auswählen", L"Select"), *x = NULL, *y = NULL;
   wchar_t text[700];
   g_layout = LAYOUT_ROWS;
-  if (kind == PAGE_LIST && intro_due()) kind = PAGE_INTRO;   // what's new, once, in front of the server list
-  if (kind == PAGE_INTRO) {
-    g_layout = LAYOUT_TILES;
-    title = TR(L"NEU IN HORIZON CONNECT 1.4", L"NEW IN HORIZON CONNECT 1.4");
-    a = TR(L"Weiter", L"Continue");
-    static const struct { const wchar_t *de, *en, *note_de, *note_en, *help_de, *help_en, *icon; int fresh; } tiles[] = {
-      { L"SERVER ALS KACHELN", L"SERVERS AS TILES",
-        L"Jeder Server ist eine Kachel. In Orange: wie viele gerade da sind, darunter ihre Namen.",
-        L"Every server is a tile. In orange: how many are there right now, their names below.",
-        L"Die Kacheln Freie Fahrt Online und Online-Autotour im Pausenmenü (Sozial) öffnen jetzt deine Server; F12 geht weiterhin. Auf einer Server-Kachel: A beitreten, X Adresse kopieren, Y aus der Liste entfernen (zweimal drücken).",
-        L"The Online Free Roam and Online Road Trip tiles in the pause menu (Social) now open your servers; F12 still works. On a server tile: A joins, X copies the address, Y removes it from the list (press twice).",
+  if (kind == PAGE_LIST && intro_due()) { kind = PAGE_INTRO; g_introStep = 0; }   // the guide, once, before the list
+  if (kind == PAGE_INTRO) {   // the guide: one step per page
+    static const struct { const wchar_t *de, *en, *text_de, *text_en, *icon; int fresh; } steps[] = {
+      { L"SO KOMMST DU HIN", L"HOW TO GET HERE",
+        L"Im Pausenmenü unter Sozial: die Kacheln Freie Fahrt Online und Online-Autotour öffnen deine Server. Oder du drückst F12 (Controller: View), auch online und in der Autotour.",
+        L"In the pause menu under Social: the Online Free Roam and Online Road Trip tiles open your servers. Or press F12 (controller: View), online and on a Road Trip too.",
+        TILE_ICON(L"CommunityNews"), 0 },
+      { L"DEINE SERVER", L"YOUR SERVERS",
+        L"Jeder Server ist eine Kachel. In Orange steht, wie viele Spieler gerade da sind, darunter ihre Namen. Mit Links und Rechts wählst du eine Kachel, A tritt bei.",
+        L"Every server is a tile. In orange: how many players are there right now, their names below. Left and right choose a tile, A joins.",
         TILE_ICON(L"PlayerList"), 0 },
-      { L"MEIN SERVER", L"MY SERVER",
-        L"A öffnet seine Seite: an/aus, beitreten, Adresse.",
-        L"A opens its page: on/off, join, address.",
-        L"Dein eigener Server hat jetzt eine eigene Seite: Server an/aus, Beitreten und Adresse. A auf Adresse kopiert sie, dann schickst du sie deinen Freunden.",
-        L"Your own server now has a page of its own: Server on/off, Join and Address. A on Address copies it; then send it to your friends.",
-        TILE_ICON(L"PrivateOnlineSession"), 0 },
-      { L"ADRESSE VON FREUNDEN", L"A FRIEND'S ADDRESS",
-        L"Einfach kopieren (Strg+C). Sie erscheint dann als neue Kachel.",
-        L"Just copy it (Ctrl+C). It then shows up as a new tile.",
-        L"Schickt dir jemand seine Adresse, kopiere sie. Beim nächsten Öffnen steht sie als Kachel „neu“ in der Liste: A tritt bei und speichert den Server.",
-        L"When someone sends you their address, copy it. The next time the list opens it is there as a \"new\" tile: A joins and saves the server.",
+      { L"DIE TASTEN", L"THE BUTTONS",
+        L"A: beitreten oder öffnen\nX: Adresse des Servers kopieren\nY: Server aus der Liste entfernen (zweimal drücken)\nB: zurück",
+        L"A: join or open\nX: copy the server's address\nY: remove the server from your list (press twice)\nB: back",
+        TILE_ICON(L"Extras"), 0 },
+      { L"FREUNDE DAZUHOLEN", L"JOINING A FRIEND",
+        L"Schickt dir jemand seine Adresse, kopiere sie einfach (Strg+C). Sie erscheint dann als eigene Kachel „neu“: A tritt bei und speichert den Server in deiner Liste.",
+        L"When someone sends you their address, just copy it (Ctrl+C). It then shows up as a tile of its own marked \"new\": A joins and saves the server in your list.",
         TILE_ICON(L"NewSession"), 0 },
+      { L"MEIN SERVER", L"MY SERVER",
+        L"Selbst hosten: Mein Server, dann A. Dort findest du Server an/aus, Beitreten und deine Adresse. A auf Adresse kopiert sie, dann schickst du sie deinen Freunden.",
+        L"Host yourself: My server, then A. There you find Server on/off, Join and your address. A on Address copies it; then send it to your friends.",
+        TILE_ICON(L"PrivateOnlineSession"), 0 },
       { L"ONLINE-AUTOTOUR", L"ONLINE ROAD TRIP",
-        L"Zusammen abstimmen, hinfahren, vier Events fahren.",
-        L"Vote together, drive there, race four events.",
-        L"Auf jedem Server gibt es jetzt eine Online-Autotour: ihr stimmt über das Ziel ab, wählt ein Auto der Klasse, fahrt hin und fahrt dort vier Events, dann geht es zum nächsten Ziel. Der Host braucht dafür Horizon Connect 1.4.",
-        L"Every server now has an online Road Trip: vote where to go, pick a car of the class, drive there and race four events, then on to the next. The host needs Horizon Connect 1.4 for it.",
+        L"Ihr stimmt ab, wohin es geht, wählt ein Auto der Klasse, fahrt zusammen hin und fahrt dort vier Events. Danach geht es zum nächsten Ziel. Der Host braucht Horizon Connect 1.4.",
+        L"Vote where to go, pick a car of the class, drive there together and race four events. Then on to the next destination. The host needs Horizon Connect 1.4.",
         TILE_ICON(L"RoadTripProgress"), 1 },
       { L"LOS GEHT'S", L"LET'S GO",
-        L"A: weiter zu deinen Servern.",
-        L"A: on to your servers.",
-        L"Diese Seite kommt nur einmal. A: weiter zu deinen Servern.",
-        L"This page shows only once. A: on to your servers.",
+        L"Diese Anleitung kommt nur einmal. A: weiter zu deinen Servern.",
+        L"This guide shows only once. A: on to your servers.",
         TILE_ICON(L"JoinClub"), 0 },
     };
-    for (size_t t = 0; t < sizeof tiles / sizeof *tiles; t++) {
-      g_introNew[n] = tiles[t].fresh;
-      wcsncpy(g_introNote[n], TR(tiles[t].note_de, tiles[t].note_en), 159); g_introNote[n][159] = 0;
-      add_tile(rows, &n, ROW_INTRO, -1, TR(tiles[t].de, tiles[t].en), TR(tiles[t].help_de, tiles[t].help_en), tiles[t].icon);
-    }
+    const int total = (int)(sizeof steps / sizeof *steps);
+    if (g_introStep < 0 || g_introStep >= total) g_introStep = 0;
+    int k = g_introStep;
+    g_layout = LAYOUT_GUIDE;
+    title = TR(L"HORIZON CONNECT 1.4: SO GEHT'S", L"HORIZON CONNECT 1.4: HOW IT WORKS");
+    a = k == total - 1 ? TR(L"Zu den Servern", L"To your servers") : TR(L"Weiter", L"Next");
+    _snwprintf(g_introCount, 96, TR(L"SCHRITT %d VON %d%ls", L"STEP %d OF %d%ls"), k + 1, total, steps[k].fresh ? TR(L" · NEU", L" · NEW") : L"");
+    wcsncpy(g_introNote[0], TR(steps[k].text_de, steps[k].text_en), 399); g_introNote[0][399] = 0;
+    add_tile(rows, &n, ROW_INTRO, k, TR(steps[k].de, steps[k].en),
+             k == total - 1 ? TR(L"A: weiter zu deinen Servern.", L"A: on to your servers.")
+                            : k ? TR(L"A: weiter   B: zurück", L"A: next   B: back") : TR(L"A: weiter   B: Anleitung überspringen", L"A: next   B: skip the guide"),
+             steps[k].icon);
+    g_rowServer[0] = k == total - 1 ? -1 : k;   // A on the last step goes to the list
   } else if (kind == PAGE_KIND) {   // F12: which kind of online session, as the game's own tiles
     g_layout = LAYOUT_PICTURES;
     a = TR(L"Auswählen", L"Select");
@@ -1094,7 +1100,9 @@ static void action_a(int row) {
   case ROW_OWN: close_page(PAGE_HOST); break;   // its own page: join, address for friends, on/off, name
   case ROW_HOSTJOIN: join_server(row, -1, g_pickKind == 2); break;
   case ROW_KIND: g_pickKind = sv; g_fromKind = 1; close_page(PAGE_LIST); break;
-  case ROW_INTRO: close_page(PAGE_LIST); break;   // on to the server list (the intro is marked as seen)
+  case ROW_INTRO:   // the guide's next step, or after the last the server list (it is marked as seen)
+    if (sv >= 0) { g_introStep = sv + 1; close_page(PAGE_INTRO); } else close_page(PAGE_LIST);
+    break;
   case ROW_CLIP:
     if (!g_clipAddress[0]) break;
     if (server_add(g_clipAddress, NULL) < 0) { say(row, TR(L"Liste ist voll", L"The list is full")); break; }
@@ -1218,7 +1226,8 @@ static void page_update(void *pause) {
     g_page = NULL; g_closeRequested = 0; g_pendingA = g_pendingX = 0;
     if (g_next == PAGE_NONE) g_startOwn = 0;   // left with B: no joining later on its own
     if (g_next == PAGE_NONE) {   // B: one page back (the server tiles go back to F12's first page, if they came from it)
-      if (g_pageKind == PAGE_EDIT || g_pageKind == PAGE_HOST || g_pageKind == PAGE_INTRO) g_next = PAGE_LIST;
+      if (g_pageKind == PAGE_INTRO && g_introStep > 0) { g_introStep--; g_next = PAGE_INTRO; }   // the guide: a step back
+      else if (g_pageKind == PAGE_EDIT || g_pageKind == PAGE_HOST || g_pageKind == PAGE_INTRO) g_next = PAGE_LIST;
       else if (g_pageKind == PAGE_LIST && g_fromKind) { g_next = PAGE_KIND; g_pickKind = 0; }
       else { g_pickKind = 0; g_fromKind = 0; }
       if (g_next != PAGE_NONE) g_nextAt = GetTickCount64();
