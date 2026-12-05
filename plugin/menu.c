@@ -94,13 +94,13 @@ static void menu_key_load(void) {
 #define PAD_X 0x4000
 #define PAD_VIEW 0x20
 #define PAGE_POOL 100           // page files exist before the game starts (it doesn't see files added later)
-#define MAX_SERVERS 16
+#define MAX_SERVERS 12   // what fits on the server list's page: 6 x 2 small tiles
 #define MAX_ROWS 40
 
-enum { PAGE_NONE, PAGE_LIST, PAGE_EDIT, PAGE_HOST, PAGE_JOIN, PAGE_SERVER, PAGE_KIND, PAGE_INTRO };
+enum { PAGE_NONE, PAGE_LIST, PAGE_EDIT, PAGE_HOST, PAGE_JOIN, PAGE_SERVER, PAGE_KIND, PAGE_INTRO, PAGE_SERVERS };
 enum { ROW_OWN, ROW_SERVER, ROW_ADD, ROW_HOST, ROW_NAME, ROW_ADDRESS, ROW_SAVE, ROW_CANCEL, ROW_DELETE,
        ROW_STATUS, ROW_HOSTADDR, ROW_HOSTTOGGLE, ROW_OWNNAME, ROW_SETUP, ROW_HOSTJOIN, ROW_EMPTY, ROW_UPDATE, ROW_AGENTGONE, ROW_NEWAGENT,
-       ROW_FREEROAM, ROW_ROADTRIP, ROW_CLIP, ROW_HOSTMENU, ROW_COPYADDR, ROW_RENAME, ROW_SRVDELETE, ROW_KIND, ROW_INTRO };
+       ROW_FREEROAM, ROW_ROADTRIP, ROW_CLIP, ROW_HOSTMENU, ROW_COPYADDR, ROW_RENAME, ROW_SRVDELETE, ROW_KIND, ROW_INTRO, ROW_SERVERS };
 // A guide to click through (one step per page: A next, B back), shown once in front of the server list after an
 // update that changed the menu ([menu] IntroSeen=).
 #define INTRO_VERSION L"1.4"
@@ -113,6 +113,7 @@ static int intro_due(void) {
   return wcscmp(seen, INTRO_VERSION) != 0;
 }
 static int g_pageTiles;   // the open page is tiles (left/right) rather than rows (up/down)
+static int g_pageGrid;    // the open page is a grid of GRID_COLS columns (left/right and up/down)
 #define COUNT_ROW(i) ((i) + MAX_ROWS / 2)   // a tile's second line (its player count) uses the upper half of the rows' values
 static int g_fromKind;   // the server tiles were opened from F12's first page (B goes back to it)
 
@@ -303,11 +304,12 @@ static void wb(WBuf *b, const wchar_t *fmt, ...) {
   if (n > 0) b->len += (size_t)n;
 }
 
-typedef struct { int kind, server; wchar_t label[96], help[600], icon[96]; } RowSpec;
+typedef struct { int kind, server, wide; wchar_t label[96], help[600], icon[96]; } RowSpec;   // wide: a 2-wide tile
 
 // How the page is laid out: rows (the settings list) or tiles side by side (as the pause menu's: the game's own
 // tile styles from Shared_TiledMenus.xaml, an icon or picture each, the live status at the bottom of each tile).
-enum { LAYOUT_ROWS, LAYOUT_TILES, LAYOUT_PICTURES, LAYOUT_GUIDE };
+enum { LAYOUT_ROWS, LAYOUT_TILES, LAYOUT_PICTURES, LAYOUT_GUIDE, LAYOUT_GRID };
+#define GRID_COLS 6   // LAYOUT_GRID: small square tiles, 6 to a row (the pause menu's own grid), 2 rows
 static int g_layout;
 #define TILE_ICON(name) L"/ForzaUI;component/Textures/Anthem/Icons/PauseMenu/" name L".png"
 #define TILE_PICTURE(name) L"/ForzaUI;component/Textures/Anthem/PauseMenuTileBackgrounds/" name L".png"
@@ -317,14 +319,23 @@ static int g_layout;
 // heading and its live status - a SpinnerControl bound like a row's value (Fh2ItemsN), drawn as text only.
 static void write_tiles(WBuf *b, const wchar_t *title, const RowSpec *rows, int count) {
   int pictures = g_layout == LAYOUT_PICTURES;
-  int guide = g_layout == LAYOUT_GUIDE;
-  int w = pictures ? 520 : guide ? 806 : 268, h = pictures ? 300 : guide ? 340 : 380;
+  int guide = g_layout == LAYOUT_GUIDE, grid = g_layout == LAYOUT_GRID;
+  int w = pictures ? 520 : guide ? 806 : 268, h = pictures ? 300 : guide ? 340 : grid ? 268 : 380;
+  int across = 0;   // the width the tiles take
+  for (int i = 0; i < count; i++) across += (rows[i].wide ? 2 * w + 8 : w) + 8;
+  if (grid) across = (count < GRID_COLS ? count : GRID_COLS) * (w + 8);
+  across = across - 8 > 806 ? across - 8 : 806;
   wb(b, L" Style=\"{StaticResource A_Style_ContentControl_DefaultButtonBar}\"/></ContentControl>\r\n"
         L"<Border Style=\"{StaticResource A_Style_Border_ScenePadding}\" SnapsToDevicePixels=\"True\" UseLayoutRounding=\"True\"><Grid x:Name=\"LayoutRoot\">\r\n"
         L"<Grid.Resources>\r\n"
         L"<ControlTemplate x:Key=\"Fh2Count\" TargetType=\"local:SpinnerControl\"><local:FZTextBlock Text=\"{Binding SelectedItem, RelativeSource={RelativeSource TemplatedParent}}\" Style=\"{StaticResource A_Style_FZTextBlock_Heading_Small}\" Color=\"{StaticResource A_Color_Tile_Selected}\" HorizontalAlignment=\"Left\"/></ControlTemplate>\r\n"
         L"<ControlTemplate x:Key=\"Fh2Status\" TargetType=\"local:SpinnerControl\"><local:FZTextBlock Text=\"{Binding SelectedItem, RelativeSource={RelativeSource TemplatedParent}}\" Style=\"{StaticResource A_Style_FZTextBlock_TileText}\" Color=\"%ls\" TextWrapping=\"Wrap\" HorizontalAlignment=\"Left\"/></ControlTemplate>\r\n"
         L"<Style x:Key=\"Fh2Tile\" TargetType=\"ListBoxItem\" BasedOn=\"{StaticResource A_Style_ListBoxItem_GenericMenu}\"><Setter Property=\"Template\"><Setter.Value><ControlTemplate TargetType=\"ListBoxItem\">"
+        L"<Grid Width=\"%d\" Height=\"%d\" Margin=\"%ls\" Style=\"{StaticResource A_Style_FrameworkElement_DefaultTransition}\">"
+        L"<local:FZMaterial Style=\"{StaticResource A_Style_FZMaterial_GenericMenuShadow}\"/><local:FZMaterial Color=\"{StaticResource A_Color_Tile_Background}\"/>"
+        L"<ContentPresenter/><local:FZMaterial Style=\"{StaticResource A_Style_FZMaterial_GenericMenuSelectionBar}\"/></Grid>"
+        L"</ControlTemplate></Setter.Value></Setter></Style>\r\n"
+        L"<Style x:Key=\"Fh2TileWide\" TargetType=\"ListBoxItem\" BasedOn=\"{StaticResource A_Style_ListBoxItem_GenericMenu}\"><Setter Property=\"Template\"><Setter.Value><ControlTemplate TargetType=\"ListBoxItem\">"
         L"<Grid Width=\"%d\" Height=\"%d\" Margin=\"4,0\" Style=\"{StaticResource A_Style_FrameworkElement_DefaultTransition}\">"
         L"<local:FZMaterial Style=\"{StaticResource A_Style_FZMaterial_GenericMenuShadow}\"/><local:FZMaterial Color=\"{StaticResource A_Color_Tile_Background}\"/>"
         L"<ContentPresenter/><local:FZMaterial Style=\"{StaticResource A_Style_FZMaterial_GenericMenuSelectionBar}\"/></Grid>"
@@ -333,28 +344,34 @@ static void write_tiles(WBuf *b, const wchar_t *title, const RowSpec *rows, int 
         L"<ContentControl Style=\"{StaticResource A_Style_ContentControl_ScreenTilt}\" Focusable=\"False\"><StackPanel Name=\"BasicOptions\" VerticalAlignment=\"Center\" HorizontalAlignment=\"Center\">\r\n"
         L"<StackPanel Orientation=\"Horizontal\" Margin=\"4,0,0,10\" Style=\"{StaticResource A_Style_FrameworkElement_DefaultTransition_0}\"><ContentControl Tag=\"{x:Null}\" Content=\"%ls\" Style=\"{StaticResource A_Style_ContentControl_ScreenTitleBlock}\" Focusable=\"False\"/></StackPanel>\r\n"
         L"<local:CommonListBox x:Name=\"OptionsList\" Style=\"{StaticResource A_Style_ListBox_GenericMenu}\" ItemContainerStyle=\"{StaticResource Fh2Tile}\" HorizontalAlignment=\"Left\" local:UIPageTransitionManager.TransitionIndex=\"0\">\r\n",
-     pictures ? L"{StaticResource A_Color_Tile_Background}" : L"{StaticResource A_Color_Tile_BodyText}", w, h, title);
+     pictures ? L"{StaticResource A_Color_Tile_Background}" : L"{StaticResource A_Color_Tile_BodyText}", w, h, grid ? L"4,0,4,8" : L"4,0", 2 * w + 8, h, title);
+  if (grid)   // the game's own grid lists (A_ColorSelect): a WrapPanel as the items host; it moves the focus in 2D
+    wb(b, L"<local:CommonListBox.Template><ControlTemplate TargetType=\"{x:Type local:CommonListBox}\"><WrapPanel IsItemsHost=\"True\" Orientation=\"Horizontal\" Width=\"%d\" HorizontalAlignment=\"Left\"/></ControlTemplate></local:CommonListBox.Template>\r\n",
+       GRID_COLS * (w + 8));
   for (int i = 0; i < count; i++) {
     wchar_t l[300], ic[200]; xml_escape(rows[i].label, l, 300); xml_escape(rows[i].icon, ic, 200);
-    wb(b, L"<ListBoxItem%ls Tag=\"{StaticResource Fh2Tag%d}\"><Grid>", i ? L"" : L" x:Name=\"FirstItem\"", i);
+    wb(b, L"<ListBoxItem%ls%ls Tag=\"{StaticResource Fh2Tag%d}\"><Grid>", i ? L"" : L" x:Name=\"FirstItem\"",
+       rows[i].wide ? L" Style=\"{StaticResource Fh2TileWide}\"" : L"", i);
     if (pictures) {
       wb(b, L"<local:FZMaterial ImageSource=\"%ls\" HorizontalAlignment=\"Stretch\" VerticalAlignment=\"Stretch\" StretchDirection=\"Both\"/>"
             L"<StackPanel Margin=\"{StaticResource A_Thickness_TilePadding}\"><local:FZTextBlock Text=\"%ls\" Style=\"{StaticResource A_Style_FZTextBlock_TileTitle}\" Color=\"{StaticResource A_Color_Tile_Background}\" HorizontalAlignment=\"Left\"/></StackPanel>",
          ic, l);
     } else if (ic[0]) {
-      wb(b, L"<local:FZMaterial ImageSource=\"%ls\" Width=\"128\" Height=\"128\" HorizontalAlignment=\"Right\" VerticalAlignment=\"Top\" Margin=\"0,20,20,0\" Opacity=\"0.6\"/>", ic);
+      wb(b, L"<local:FZMaterial ImageSource=\"%ls\" Width=\"%d\" Height=\"%d\" HorizontalAlignment=\"Right\" VerticalAlignment=\"%ls\" Margin=\"0,20,20,%d\" Opacity=\"%ls\"/>",
+         ic, grid ? 96 : 128, grid ? 96 : 128, grid ? L"Bottom" : L"Top", grid ? 20 : 0, grid ? L"0.25" : L"0.6");
     }
     if (!pictures)
-      wb(b, L"<local:FZTextBlock Text=\"%ls\" Style=\"{StaticResource A_Style_FZTextBlock_TileTitle}\" Margin=\"{StaticResource A_Thickness_TilePadding}\" HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" MaxWidth=\"%d\"/>", l, w - 60);
-    wb(b, L"<StackPanel VerticalAlignment=\"Bottom\" Margin=\"30,0,24,30\">"
+      wb(b, L"<local:FZTextBlock Text=\"%ls\" Style=\"{StaticResource A_Style_FZTextBlock_TileTitle}\" Margin=\"{StaticResource A_Thickness_TilePadding}\" HorizontalAlignment=\"Left\" VerticalAlignment=\"Top\" MaxWidth=\"%d\"/>",
+         l, (rows[i].wide ? 2 * w + 8 : w) - 60);
+    wb(b, L"<StackPanel VerticalAlignment=\"Bottom\" Margin=\"%ls\">"
           L"<local:SpinnerControl Focusable=\"False\" IsTabStop=\"False\" SelectedIndex=\"{Binding Fh2Row%d}\" ItemsSource=\"{Binding Fh2Items%d}\" Template=\"{StaticResource Fh2Count}\"/>"
           L"<local:SpinnerControl Focusable=\"False\" IsTabStop=\"False\" SelectedIndex=\"{Binding Fh2Row%d}\" ItemsSource=\"{Binding Fh2Items%d}\" Template=\"{StaticResource Fh2Status}\"/>"
-          L"</StackPanel></Grid></ListBoxItem>\r\n", COUNT_ROW(i), COUNT_ROW(i), i, i);
+          L"</StackPanel></Grid></ListBoxItem>\r\n", grid ? L"24,0,20,20" : L"30,0,24,30", COUNT_ROW(i), COUNT_ROW(i), i, i);
   }
   wb(b, L"</local:CommonListBox>\r\n"
         L"<ContentControl Content=\"{Binding Tag.Description}\" DataContext=\"{Binding SelectedItem, ElementName=OptionsList}\" Height=\"130\" Width=\"%d\" HorizontalAlignment=\"Left\" Margin=\"4,24,0,0\" Template=\"{StaticResource A_ControlTemplate_DescriptionPanelContent}\"/>\r\n"
         L"</StackPanel></ContentControl></Grid></Border><local:FZMaterial x:Name=\"Fader\" Color=\"Black\" Opacity=\"0\"/></Grid></Page>\r\n",
-     count * (w + 8) > 806 ? count * (w + 8) - 8 : 806);
+     across);
 }
 
 // Writes Anthem\HorizonConnect_<n>.xaml: a title, the rows (or tiles), the footer prompts and the description panel.
@@ -591,6 +608,27 @@ static void row_text(int i, wchar_t *out, int n) {
   case ROW_COPYADDR: _snwprintf(out, n, L"%ls", g_rowServer[i] >= 0 && g_rowServer[i] < g_serverCount ? g_servers[g_rowServer[i]].address : L"—"); break;
   case ROW_RENAME: _snwprintf(out, n, L"%ls", g_rowServer[i] >= 0 && g_rowServer[i] < g_serverCount ? g_servers[g_rowServer[i]].name : L"—"); break;
   case ROW_SRVDELETE: _snwprintf(out, n, L"%ls", g_deleteArmed == g_rowServer[i] ? TR(L"Nochmal A = löschen", L"A again = delete") : L"›"); break;
+  case ROW_SERVERS: {   // the servers someone is on, one line each; otherwise how many are saved
+    int len = 0, shown = 0; out[0] = 0;
+    for (int k = 0; k < g_serverCount && shown < 4; k++) {
+      const Ping *q = ping_for(g_servers[k].address);
+      long there = !q || q->state != PING_UP ? 0 : g_pickKind == 2 ? q->roadtrip : q->players;
+      if (there <= 0) continue;
+      const wchar_t *who = g_pickKind == 2 ? q->tripNames : q->names;
+      int m = who[0] ? _snwprintf(out + len, n - len, L"%ls%ls: %ls", len ? L"\n" : L"", g_servers[k].name, who)
+                     : _snwprintf(out + len, n - len, TR(L"%ls%ls: %ld Spieler", L"%ls%ls: %ld players"), len ? L"\n" : L"", g_servers[k].name, there);
+      if (m < 0) break;
+      len += m; shown++;
+    }
+    if (!shown) {
+      if (!g_serverCount) _snwprintf(out, n, L"%ls", TR(L"noch keine Server gespeichert", L"no servers saved yet"));
+      else if (g_serverCount == 1) _snwprintf(out, n, L"%ls", TR(L"1 Server · gerade niemand online", L"1 server · nobody on right now"));
+      else _snwprintf(out, n, TR(L"%d Server · gerade niemand online", L"%d servers · nobody on right now"), g_serverCount);
+    }
+    if (g_serverCount)   // how many are saved (at most MAX_SERVERS)
+      len = (int)wcslen(out), _snwprintf(out + len, n - len, TR(L"\nA: alle %d anzeigen", L"\nA: show all %d"), g_serverCount);
+    break;
+  }
   case ROW_SERVER:
     if (g_deleteArmed == g_rowServer[i]) { _snwprintf(out, n, L"%ls", TR(L"Nochmal Y = entfernen", L"Y again = remove")); break; }
     if (g_pickKind == 2) roadtrip_text(ping_for(g_servers[g_rowServer[i]].address), out, n);
@@ -647,6 +685,17 @@ static void count_text(int i, wchar_t *out, int n) {
   case ROW_OWN: case ROW_HOSTJOIN: if (g_hostState == 3) p = &g_ping[MAX_SERVERS]; break;
   }
   if (g_rowKind[i] == ROW_INTRO) { _snwprintf(out, n, L"%ls", g_introCount); return; }
+  if (g_rowKind[i] == ROW_SERVERS) {   // everyone on your servers (in this kind of session)
+    long all = 0;
+    for (int k = 0; k < g_serverCount; k++) {
+      const Ping *q = ping_for(g_servers[k].address);
+      if (q && q->state == PING_UP) all += trip ? (q->roadtrip > 0 ? q->roadtrip : 0) : q->players;
+    }
+    if (all == 1) _snwprintf(out, n, L"%ls", TR(L"1 SPIELER ONLINE", L"1 PLAYER ONLINE"));
+    else if (all > 1) _snwprintf(out, n, TR(L"%ld SPIELER ONLINE", L"%ld PLAYERS ONLINE"), all);
+    else _snwprintf(out, n, L" ");
+    return;
+  }
   long players = !p || p->state != PING_UP ? 0 : trip ? p->roadtrip : p->players;
   if (players == 1) _snwprintf(out, n, L"%ls", TR(L"1 SPIELER", L"1 PLAYER"));
   else if (players > 1) _snwprintf(out, n, TR(L"%ld SPIELER", L"%ld PLAYERS"), players);
@@ -775,7 +824,7 @@ static void add_tile(RowSpec *rows, int *n, int kind, int server, const wchar_t 
   if (*n >= MAX_ROWS) return;
   RowSpec *r = &rows[*n];
   wcsncpy(r->icon, icon ? icon : L"", 95); r->icon[95] = 0;
-  r->kind = kind; r->server = server;
+  r->kind = kind; r->server = server; r->wide = 0;
   wcsncpy(r->label, label, 95); r->label[95] = 0;
   wcsncpy(r->help, help, 599); r->help[599] = 0;
   g_rowKind[*n] = kind; g_rowServer[*n] = server;
@@ -798,8 +847,8 @@ static int open_page(void *pause, int kind) {
         L"In the pause menu under Social: the Online Free Roam and Online Road Trip tiles open your servers. Or press F12 (controller: View), online and on a Road Trip too.",
         TILE_ICON(L"CommunityNews"), 0 },
       { L"DEINE SERVER", L"YOUR SERVERS",
-        L"Jeder Server ist eine Kachel. In Orange steht, wie viele Spieler gerade da sind, darunter ihre Namen. Mit Links und Rechts wählst du eine Kachel, A tritt bei.",
-        L"Every server is a tile. In orange: how many players are there right now, their names below. Left and right choose a tile, A joins.",
+        L"In der Mitte die Serverliste: wer gerade auf deinen Servern ist. A öffnet alle deine Server als kleine Kacheln (bis zu 12), in Orange wie viele Spieler da sind, darunter ihre Namen.",
+        L"In the middle, the server list: who is on your servers right now. A opens all your servers as small tiles (up to 12); in orange how many players are there, their names below.",
         TILE_ICON(L"PlayerList"), 0 },
       { L"DIE TASTEN", L"THE BUTTONS",
         L"A: beitreten oder öffnen\nX: Adresse des Servers kopieren\nY: Server aus der Liste entfernen (zweimal drücken)\nB: zurück",
@@ -891,16 +940,44 @@ static int open_page(void *pause, int kind) {
                   L"Your own server on this PC. A: open (on/off, join, address for your friends)."),
                TILE_ICON(L"PrivateOnlineSession"));
     }
-    int room = 6 - n;   // tiles that fit next to each other
-    for (int i = 0; i < g_serverCount && room > 1; i++, room--) {
-      _snwprintf(text, 700, TR(L"%ls\nA: beitreten   X: Adresse kopieren   Y: aus der Liste entfernen (zweimal)",
-                               L"%ls\nA: join   X: copy the address   Y: remove from the list (twice)"), g_servers[i].address);
-      add_tile(rows, &n, ROW_SERVER, i, g_servers[i].name, text, TILE_ICON(L"PlayerList"));
+    // the server list in the middle: who is on your servers; A opens all of them as small tiles
+    add_tile(rows, &n, ROW_SERVERS, -1, TR(L"SERVERLISTE", L"SERVER LIST"),
+             g_serverCount ? TR(L"Deine gespeicherten Server und wer gerade da ist. A: alle Server als Kacheln (A beitreten, X Adresse kopieren, Y entfernen).",
+                                L"Your saved servers and who is on them right now. A: all servers as tiles (A join, X copy the address, Y remove).")
+                           : TR(L"Noch keine Server gespeichert. Kopiere die Adresse eines Freundes (Strg+C), dann erscheint sie hier als Kachel „neu“.",
+                                L"No servers saved yet. Copy a friend's address (Ctrl+C) and it shows up here as a \"new\" tile."),
+             TILE_ICON(L"PlayerList"));
+    rows[n - 1].wide = 1;
+    if (g_clipAddress[0]) {   // the copied address next to the list
+      RowSpec clip = rows[0]; int at = -1;
+      for (int i = 0; i < n; i++) if (rows[i].kind == ROW_CLIP) at = i;
+      if (at >= 0) {
+        clip = rows[at];
+        for (int i = at; i < n - 1; i++) { rows[i] = rows[i + 1]; g_rowKind[i] = g_rowKind[i + 1]; g_rowServer[i] = g_rowServer[i + 1]; }
+        rows[n - 1] = clip; g_rowKind[n - 1] = clip.kind; g_rowServer[n - 1] = clip.server;
+      }
     }
     add_tile(rows, &n, ROW_ADD, -1, TR(L"Adresse eingeben", L"Enter an address"),
              TR(L"Eine Server-Adresse von Hand eintragen. Einfacher: die Adresse deines Freundes kopieren (Strg+C) – sie erscheint dann hier von selbst als eigene Kachel.",
                 L"Enter a server address by hand. Easier: copy your friend's address (Ctrl+C) – it then shows here as a tile of its own."),
              TILE_ICON(L"JoinClub"));
+  } else if (kind == PAGE_SERVERS) {   // all saved servers: small tiles, 6 x 2
+    g_layout = LAYOUT_GRID;
+    servers_load();
+    g_pingAt = 0; ping_servers();
+    title = g_pickKind == 2 ? TR(L"SERVERLISTE · ONLINE-AUTOTOUR", L"SERVER LIST · ONLINE ROAD TRIP")
+                            : TR(L"SERVERLISTE · FREIE FAHRT ONLINE", L"SERVER LIST · ONLINE FREE ROAM");
+    a = TR(L"Beitreten", L"Join"); x = TR(L"Adresse kopieren", L"Copy address"); y = TR(L"Entfernen", L"Remove");
+    for (int i = 0; i < g_serverCount; i++) {
+      _snwprintf(text, 700, TR(L"%ls\nA: beitreten   X: Adresse kopieren   Y: aus der Liste entfernen (zweimal)",
+                               L"%ls\nA: join   X: copy the address   Y: remove from the list (twice)"), g_servers[i].address);
+      add_tile(rows, &n, ROW_SERVER, i, g_servers[i].name, text, TILE_ICON(L"PlayerList"));
+    }
+    if (!n)
+      add_tile(rows, &n, ROW_ADD, -1, TR(L"Adresse eingeben", L"Enter an address"),
+               TR(L"Noch keine Server gespeichert. Kopiere die Adresse eines Freundes (Strg+C), dann erscheint sie als Kachel „neu“, oder trage sie hier ein.",
+                  L"No servers saved yet. Copy a friend's address (Ctrl+C) and it shows up as a \"new\" tile, or enter it here."),
+               TILE_ICON(L"JoinClub"));
   } else if (kind == PAGE_HOST) {   // My server, as tiles
     g_layout = LAYOUT_TILES;
     title = TR(L"MEIN SERVER", L"MY SERVER");
@@ -944,7 +1021,7 @@ static int open_page(void *pause, int kind) {
   g_deleteArmed = -1;
   LONG id = InterlockedIncrement(&g_pageSeq) % PAGE_POOL + 1;
   if (!write_page(id, title, rows, n, a, x, y)) return 0;
-  g_pageTiles = g_layout != LAYOUT_ROWS;
+  g_pageTiles = g_layout != LAYOUT_ROWS; g_pageGrid = g_layout == LAYOUT_GRID;
   refresh_rows(0);
   void *dialog = NULL;
   ((void **(*)(void **))(g_game + UI_VIDEO_FACTORY))(&dialog);
@@ -954,7 +1031,7 @@ static int open_page(void *pause, int kind) {
   ((void *(*)(void *, const wchar_t *, size_t))(g_game + UI_WSTRING_ASSIGN))((unsigned char *)dialog + 0x250, uri, wcslen(uri));
   void *screens = ((void *(*)(void))(g_game + UI_SCREENS))();
   if (!screens) { ui_release(dialog); return 0; }
-  g_page = dialog; g_pageKind = kind; g_pageHeld = 1; g_cursor = 0; g_pageTiles = g_layout != LAYOUT_ROWS; g_closeRequested = 0; g_pendingA = g_pendingX = 0;
+  g_page = dialog; g_pageKind = kind; g_pageHeld = 1; g_cursor = 0; g_pageTiles = g_layout != LAYOUT_ROWS; g_pageGrid = g_layout == LAYOUT_GRID; g_closeRequested = 0; g_pendingA = g_pendingX = 0;
   ((void (*)(void *, void *, void *))(*(void ***)screens)[0x1d8 / 8])(screens, pause, dialog);
   if (*(void **)((unsigned char *)pause + 0x2a0) == dialog) pause_hide(pause);
   else { g_page = NULL; g_pageKind = PAGE_NONE; }
@@ -1100,12 +1177,13 @@ static void action_a(int row) {
   case ROW_OWN: close_page(PAGE_HOST); break;   // its own page: join, address for friends, on/off, name
   case ROW_HOSTJOIN: join_server(row, -1, g_pickKind == 2); break;
   case ROW_KIND: g_pickKind = sv; g_fromKind = 1; close_page(PAGE_LIST); break;
+  case ROW_SERVERS: close_page(PAGE_SERVERS); break;   // all servers as small tiles
   case ROW_INTRO:   // the guide's next step, or after the last the server list (it is marked as seen)
     if (sv >= 0) { g_introStep = sv + 1; close_page(PAGE_INTRO); } else close_page(PAGE_LIST);
     break;
   case ROW_CLIP:
     if (!g_clipAddress[0]) break;
-    if (server_add(g_clipAddress, NULL) < 0) { say(row, TR(L"Liste ist voll", L"The list is full")); break; }
+    if (server_add(g_clipAddress, NULL) < 0) { say(row, TR(L"Liste voll (12): erst einen Server entfernen", L"List full (12): remove a server first")); break; }
     if (g_pickKind) join_server(row, 0, g_pickKind == 2); else close_page(PAGE_LIST);
     break;
   case ROW_SERVER:
@@ -1131,7 +1209,7 @@ static void action_a(int row) {
     wchar_t host[256]; int port;
     int at = -1; for (int i = 0; i < g_rows; i++) if (g_rowKind[i] == ROW_ADDRESS) at = i;
     if (!g_editAddress[0] || !parse_address(g_editAddress, host, 256, &port)) { say(at, TR(L"Erst eine Adresse einfügen", L"Paste an address first")); break; }
-    if (server_add(g_editAddress, g_editName) < 0) { say(row, TR(L"Liste ist voll", L"The list is full")); break; }
+    if (server_add(g_editAddress, g_editName) < 0) { say(row, TR(L"Liste voll (12): erst einen Server entfernen", L"List full (12): remove a server first")); break; }
     join_server(row, 0, g_pickKind == 2);
     break;
   }
@@ -1167,7 +1245,7 @@ static void action_a(int row) {
 
 // X on a tile: copy its address (for friends: My server's).
 static void action_x(int row) {
-  if (row < 0 || g_pageKind != PAGE_LIST) return;
+  if (row < 0 || (g_pageKind != PAGE_LIST && g_pageKind != PAGE_SERVERS)) return;
   const wchar_t *address = g_rowKind[row] == ROW_SERVER && g_rowServer[row] < g_serverCount ? g_servers[g_rowServer[row]].address
                          : g_rowKind[row] == ROW_OWN ? g_hostAddress : g_rowKind[row] == ROW_CLIP ? g_clipAddress : NULL;
   if (address && address[0] && clipboard_set(address)) say(row, TR(L"Adresse kopiert – jetzt verschicken (Strg+V)", L"address copied – send it now (Ctrl+V)"));
@@ -1175,7 +1253,7 @@ static void action_x(int row) {
 
 // Y on a tile: remove a server from the list (twice), or stop this PC's own.
 static void action_y(int row) {
-  if (row < 0 || g_pageKind != PAGE_LIST) return;
+  if (row < 0 || (g_pageKind != PAGE_LIST && g_pageKind != PAGE_SERVERS)) return;
   if (g_rowKind[row] == ROW_OWN) {
     if (g_hostState == 3) { online_unhost(); say(row, TR(L"Server beendet", L"server stopped")); }
     return;
@@ -1189,7 +1267,7 @@ static void action_y(int row) {
     memmove(&g_servers[i], &g_servers[i + 1], sizeof g_servers[0] * (size_t)(g_serverCount - i - 1));
     g_serverCount--; servers_save();
   }
-  close_page(PAGE_LIST);
+  close_page(g_pageKind);   // the same page again, without it
 }
 
 // ---- hooks --------------------------------------------------------------------------------------------------------
@@ -1202,6 +1280,20 @@ static ButtonFn g_videoButtonNext;
 // The ids are WPF's Key values (Space 18, A..Z 44.., Left 23, Up 24, Right 25, Down 26); the tiles move left/right.
 enum { BTN_A = 18, BTN_B = 45, BTN_X = 67, BTN_UP = 24, BTN_DOWN = 26, BTN_LEFT = 23, BTN_RIGHT = 25 };
 static char hook_video_button(void *page, int button, char pressed) {
+  if (page && page == g_page && g_pageGrid &&
+      (button == BTN_LEFT || button == BTN_RIGHT || button == BTN_UP || button == BTN_DOWN)) {
+    // The grid (6 x 2): only moves to the tile right next to this one are passed on, so the game's focus and our
+    // count can't part (at an edge, or below a tile with nothing under it, the key is kept back).
+    if (!pressed) return g_videoButtonNext(page, button, pressed);   // releases always: nothing stays held
+    int col = g_cursor % GRID_COLS, to = -1;
+    if (button == BTN_LEFT && col > 0) to = g_cursor - 1;
+    if (button == BTN_RIGHT && col < GRID_COLS - 1 && g_cursor + 1 < g_rows) to = g_cursor + 1;
+    if (button == BTN_UP && g_cursor >= GRID_COLS) to = g_cursor - GRID_COLS;
+    if (button == BTN_DOWN && g_cursor + GRID_COLS < g_rows) to = g_cursor + GRID_COLS;
+    if (to < 0) return 1;
+    g_cursor = to;
+    return g_videoButtonNext(page, button, pressed);
+  }
   if (page && page == g_page) {
     if (button == (g_pageTiles ? BTN_LEFT : BTN_UP) && pressed && g_cursor > 0) g_cursor--;
     if (button == (g_pageTiles ? BTN_RIGHT : BTN_DOWN) && pressed && g_cursor < g_rows - 1) g_cursor++;
@@ -1227,7 +1319,7 @@ static void page_update(void *pause) {
     if (g_next == PAGE_NONE) g_startOwn = 0;   // left with B: no joining later on its own
     if (g_next == PAGE_NONE) {   // B: one page back (the server tiles go back to F12's first page, if they came from it)
       if (g_pageKind == PAGE_INTRO && g_introStep > 0) { g_introStep--; g_next = PAGE_INTRO; }   // the guide: a step back
-      else if (g_pageKind == PAGE_EDIT || g_pageKind == PAGE_HOST || g_pageKind == PAGE_INTRO) g_next = PAGE_LIST;
+      else if (g_pageKind == PAGE_EDIT || g_pageKind == PAGE_HOST || g_pageKind == PAGE_INTRO || g_pageKind == PAGE_SERVERS) g_next = PAGE_LIST;
       else if (g_pageKind == PAGE_LIST && g_fromKind) { g_next = PAGE_KIND; g_pickKind = 0; }
       else { g_pickKind = 0; g_fromKind = 0; }
       if (g_next != PAGE_NONE) g_nextAt = GetTickCount64();
@@ -1357,7 +1449,7 @@ static int menu_install(const wchar_t *plugin_dir) {
   _snwprintf(p, MAX_PATH, L"%ls\\UI\\Scenes", g_mediaRoot); CreateDirectoryW(p, NULL); CreateDirectoryW(g_scenes, NULL);
   // the pool stays from run to run, so its files are there when the game starts; missing ones are made now
   // (seen from the next start on)
-  RowSpec blank = { ROW_CANCEL, -1, L" ", L" " };
+  RowSpec blank = { ROW_CANCEL, -1, 0, L" ", L" " };
   for (LONG i = 1; i <= PAGE_POOL; i++) {
     _snwprintf(p, MAX_PATH, L"%ls\\HorizonConnect_%ld.xaml", g_scenes, i);
     if (GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) write_page(i, L"HORIZON CONNECT", &blank, 1, L" ", NULL, NULL);
