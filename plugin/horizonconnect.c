@@ -854,6 +854,7 @@ static void apply_join(void) {
 #include <ctype.h>
 #include <stdlib.h>
 #include "online.c"
+#include "report.c"
 #include "menu.c"
 
 static void start(const wchar_t *path) {
@@ -889,6 +890,7 @@ static void start(const wchar_t *path) {
     GetPrivateProfileStringW(L"launcher", L"player_name", L"Player 1", g_gamertag, 64, az);
   }
   logf("player: xuid %ls, gamertag %ls", g_xuid, g_gamertag);
+  report_start(path);   // the last run didn't end normally: ask to send a crash report
   g_fakeQos = GetPrivateProfileIntW(L"net", L"FakeQos", 0, g_ini);
   g_debugJson = GetPrivateProfileIntW(L"debug", L"Json", 0, g_ini);
   g_debugStreams = GetPrivateProfileIntW(L"debug", L"Streams", 0, g_ini);
@@ -930,7 +932,7 @@ static void start(const wchar_t *path) {
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID r) {
-  (void)r;
+  if (reason == DLL_PROCESS_DETACH && r) { report_exit(); return TRUE; }   // the process ends normally
   if (reason != DLL_PROCESS_ATTACH) return TRUE;
   DisableThreadLibraryCalls(inst);
   wchar_t path[MAX_PATH]; GetModuleFileNameW(inst, path, MAX_PATH);
