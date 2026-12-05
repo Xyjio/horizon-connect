@@ -50,7 +50,7 @@ through the host's playit.gg tunnel.
   `TestForce` / `TestRejectCar` trigger the guards' other path on purpose.
 - `online.c` – starts the local server (hidden, ends with the game), sets up and runs the playit agent,
   decides where the game's UDP goes (`online_set_join`), asks GitHub for the newest release (`CheckUpdates`),
-  runs `update.py` / `restart.py` from the update row, and notices a playit agent deleted on playit.gg
+  runs `update.py` / `restart.py` from the Update tile, and notices a playit agent deleted on playit.gg
   (`InvalidAgentKey`).
 - `menu.c` – the HORIZON CONNECT pages in the pause menu: native pages of the game (a VideoOptions page with its own
   XAML, laid out as rows or as tiles in the game's own tile styles), the server tiles with status pings (`FH2O?`:
@@ -148,8 +148,9 @@ through the host's playit.gg tunnel.
 - `netsim.py` – testing only: with a `netsim.json` next to `relay.py` (`{"delay_ms": 70, "jitter_ms": 50,
   "loss": 0.05}`), packets to and from the tunnel's players are delayed and dropped like on a bad line.
 - fh2srv answers only the game's requests (`X-Horizon-Host` and a 127.0.0.1 / localhost Host).
-- `run_server.py` – starts `fh2srv.py` and keeps its output in `logs\` (the newest 30; capture lists over 20 MB
-  are rotated, request bodies older than 7 days removed).
+- `run_server.py` – starts `fh2srv.py` and keeps its output in `logs\` (at most the newest 30, none older
+  than a month, together at most 200 MB; capture lists over 20 MB are rotated, request bodies older than 7 days
+  removed).
 - `update.py` – installs the newest release from GitHub over the running mod: changed files are swapped in (files
   in use are renamed to `*.update-old`, deleted by the plugin at the next start), `HorizonConnect.ini` keeps the
   player's values and gets new settings added, and a failed swap is undone.

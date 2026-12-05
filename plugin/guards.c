@@ -13,7 +13,7 @@
 //  - TorqueScale: the upgrade torque reader (14105E530) releases three rowsets and stopped the game when one of
 //    them was missing; a missing one gets an empty rowset.
 //  - TorqueLoad: the car preloader (140FCFE70) builds the car's physics from its engine's torque curve (and its
-//    drivetrain, body, clutch and tire compound records, since 1.3.1); a car whose
+//    drivetrain, body, clutch and tire compound records, since 1.4.0); a car whose
 //    engine, camshaft or curve is missing or unusable (a modified car another player drives) stopped the game. Such
 //    a car is loaded through the game's own unavailable-car path (the stand-in car NUL_Car_00).
 //

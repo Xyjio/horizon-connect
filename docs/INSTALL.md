@@ -117,12 +117,12 @@ needs 1.4.0. With four players or more the trip can pick team events, which have
 ## 8. Troubleshooting
 
 - **"can't be reached"** – the host hasn't started the server, or you have different Horizon Connect versions.
+  When a new version is out, your servers page has an **Update** tile: A installs it, A again restarts the game.
 - **No traffic, or traffic cars snap back when you hit them** – the host needs 1.3.0 for traffic; update too, so
   that hitting a traffic car works for you.
 - **Traffic cars have another colour than on your friend's screen** – known in 1.3.0; each game picks the colour.
-  When a new version is out, the server list shows it at the top: A installs it, A again restarts the game.
-- **"Agent deleted" when hosting** – your playit agent was deleted on playit.gg: **Set up a new one** → A. You get a
-  new address; send it to your friends. (A free playit account has room for one agent.)
+- **"Agent deleted" when hosting** – your playit agent was deleted on playit.gg: **My server** → **Set up again** → A.
+  You get a new address; send it to your friends. (A free playit account has room for one agent.)
 - **Can't start an event** – only the session leader (star in the player list) can, and at least one other player
   must be in the session. Make someone else the leader: pause menu → online player list → the player → *Make
   session leader*.

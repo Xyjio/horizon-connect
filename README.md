@@ -95,7 +95,7 @@ More detail: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - Up to 11 players per server.
 - The crown next to every gamertag is the game's VIP badge (Extra Options `OfflineVIP=1`), not the session
   leader. The leader has the star icon in the player list.
-- Liveries of others show once they were saved online in the paint shop.
+- The other players' liveries aren't shown yet (each player's PC keeps only its own saved designs).
 - Joining from the list starts free roam on the mainland (not Storm Island).
 - Traffic cars can have a different colour on each player's screen.
 - After a player leaves and joins again, the time of day can differ between players.

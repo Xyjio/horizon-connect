@@ -205,14 +205,14 @@ internet (like a LAN party). If the host leaves, the session ends.
   "can't be reached" in the list
       The host hasn't started their server, or you have different
       versions of Horizon Connect. Everyone should have the newest
-      version: when one is out, the server list shows it at the top.
-      A installs it, A again restarts the game.
+      version: when one is out, your servers page has an "Update"
+      tile. A installs it, A again restarts the game.
 
   "Agent deleted" when hosting
-      Your playit agent was deleted on playit.gg. "Set up a new one"
-      -> A, then confirm in the browser. You get a new address: send
-      it to your friends. (A free playit account has room for one
-      agent.)
+      Your playit agent was deleted on playit.gg. "My server" ->
+      "Set up again" -> A, then confirm in the browser. You get a
+      new address: send it to your friends. (A free playit account
+      has room for one agent.)
 
   Nothing happens after A / the search takes forever
       Open the menu and try again. If that doesn't help, restart
@@ -277,8 +277,8 @@ internet (like a LAN party). If the host leaves, the session ends.
   - Up to 11 players per server.
   - The crown next to every name is the game's VIP badge, not the
     session leader. The leader has the star in the player list.
-  - You see the other players' liveries only once they were saved
-    online in the paint shop.
+  - The other players' liveries aren't shown yet (each PC keeps
+    only its own saved designs).
   - Joining from the list starts free roam on the mainland (not on
     Storm Island).
   - Traffic cars can have another colour for each player.

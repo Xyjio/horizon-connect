@@ -11,7 +11,6 @@ Found a bug or have a wish? Open an [issue](../../issues).
 ## 📋 Planned
 - **Storm Island** – join the online free roam on Storm Island, not only on the mainland.
 - **Liveries** – see the other players' liveries
-- **Road trips** – the game's online road trips in a private session (voting, driving there together, the events).
 - **Drivatars in online races** – the single-player Drivatars as AI opponents in online races.
 - **Traffic colours** – the same colour for a traffic car on every player's screen.
 - **Time of day after rejoining** – the same time for everyone after a player leaves and joins again.
