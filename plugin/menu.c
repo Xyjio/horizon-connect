@@ -103,7 +103,7 @@ enum { ROW_OWN, ROW_SERVER, ROW_ADD, ROW_HOST, ROW_NAME, ROW_ADDRESS, ROW_SAVE, 
        ROW_FREEROAM, ROW_ROADTRIP, ROW_CLIP, ROW_HOSTMENU, ROW_COPYADDR, ROW_RENAME, ROW_SRVDELETE, ROW_KIND, ROW_INTRO, ROW_SERVERS };
 // A guide to click through (one step per page: A next, B back), shown once in front of the server list after an
 // update that changed the menu ([menu] IntroSeen=).
-#define INTRO_VERSION L"1.4"
+#define INTRO_VERSION L"1.4.1"   // 1.4.1: the server list changed, so everyone sees the guide once more
 static wchar_t g_introNote[MAX_ROWS][400];   // the guide page's text (its tile's status line)
 static wchar_t g_introCount[96];             // its orange line: step n of m
 static int g_introStep;                      // the guide's page: 0 .. INTRO_STEPS - 1

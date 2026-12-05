@@ -3,7 +3,7 @@
   "id": "horizon-connect",
   "name": "Horizon Connect",
   "author": "Horizon Connect; based on FH2Net by conner-mcvay (MIT) and the native menu technique of Extra Options / EO Weather Control (GPL-3)",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Online free roam and Road Trips with your friends: built-in server, hosting through playit.gg, your servers as tiles in the pause menu.",
   "dependencies": [],
   "media": "plugins/HorizonConnect/Media"

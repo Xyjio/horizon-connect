@@ -22,6 +22,10 @@ Found a bug or have a wish? Open an [issue](../../issues).
 
 ## ✅ Done
 
+### 1.4.1
+- The server list: all saved servers as small tiles (at most 12), the players online in the middle of the page.
+- Crash reports: after a crash, one click sends the log to the developer.
+
 ### 1.4.0
 - **Online Road Trips**: vote, drive there together, four events per destination; classes everyone has cars in.
 - New menu as tiles; the game's own online tiles open your servers; My server has its own page.

@@ -59,8 +59,17 @@ through the host's playit.gg tunnel.
   Road Trip, public and private) open the server tiles instead: the function every pause tile calls to fire its
   transition (141422F10) starts with a jump to the plugin's, which passes everything else on. Before joining a Road
   Trip it sends the server the number of cars per class in the player's garage (`FH2C!`, from the game's
-  `Profile0_Career_Garage`). The first time the server list opens after an update to 1.4 a page of tiles shows
-  what's new (`[menu] IntroSeen`).
+  `Profile0_Career_Garage`). The first time the server list opens after an update a guide to click through shows
+  how the menu works (`[menu] IntroSeen`). The saved servers (at most 12) are on a page of their own, a grid of
+  small tiles (6 × 2): the list's items host is a `WrapPanel`, as in the game's own grid lists; `hook_video_button`
+  passes on only moves to the next tile, so the game's focus and the plugin's count can't part.
+- `report.c` – crash reports. `crash_handler` (vectored) logs every exception with its stack; an unhandled-exception
+  filter (kept on top, chaining to whatever was set after it) writes `CRASH:` just before the process goes. At the
+  next start a log with `CRASH:`, or one that ends with an exception, counts as a crash: a popup asks whether to
+  send the log (and on the host the end of that run's server log; IP addresses masked) to
+  `tools/report-worker`, a Cloudflare Worker that passes it on to the developer's Discord forum channel, one post
+  per kind of crash. Closing the game (the window's X, Azimuth's overlay) ends the process without the plugin
+  hearing of it, so a missing last line can't be the sign.
 - `trace.c`, `input.c`, `json.c`, `proxy.c` – debugging aids (breakpoint traces, scripted controller input,
   JSON and WinRT call logging).
 

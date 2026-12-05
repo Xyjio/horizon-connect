@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.1
+
+- **The server list.** The servers page now has a wide *Server list* tile in the middle with the number of players
+  online on your servers; A opens all your saved servers as small tiles (6 × 2, like the pause menu) with the same
+  buttons (A join, X copy the address, Y remove). Before, only the first few saved servers fitted on the page and
+  the others couldn't be reached. At most 12 servers are kept; a 13th asks to remove one first.
+- The tiles only say how things are (*running*, *off*, *new* …); what A does is in the button bar below.
+- **Crash reports.** When the game crashed, a window asks at the next start whether to send a report to the
+  developer. *Yes* sends the log of the crashed run (on the host also the end of the server log of that time), the
+  version, the Windows version and your Horizon Connect name; IP addresses are made unrecognisable first. Closing
+  the game normally never asks. `[report] Ask=0` turns the question off.
+- Server logs older than a month are deleted (besides: at most 30, together at most 200 MB).
+- The guide to click through shows once more after updating, for the new server list.
+
 ## 1.4.0
 
 - **Online Road Trips** (ported from FH2MP's road trip, GPL-3.0). Every server now runs a Road Trip next to its

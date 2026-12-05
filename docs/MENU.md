@@ -8,11 +8,13 @@ For installing see [INSTALL.md](INSTALL.md).
 - [The guide (first start after an update)](#the-guide)
 - [HORIZON CONNECT (F12)](#horizon-connect-f12)
 - [Your servers](#your-servers)
+- [The server list](#the-server-list)
 - [My server](#my-server)
 - [Enter an address](#enter-an-address)
 - [Online free roam](#online-free-roam)
 - [Online Road Trip](#online-road-trip)
 - [What the status lines mean](#what-the-status-lines-mean)
+- [Crash reports](#crash-reports)
 - [Settings](#settings)
 
 ## Getting there
@@ -41,7 +43,7 @@ The text under the tiles always says what the chosen tile does.
 
 ## The guide
 
-The first time your servers open after updating to 1.4, a short guide comes first: one step per page (how to get
+The first time your servers open after updating (1.4, and again 1.4.1), a short guide comes first: one step per page (how to get
 here, your servers, the buttons, joining a friend, My server, the Road Trip). **A** next, **B** back; B on the first
 step skips it, A on the last one goes on to your servers. It shows once.
 
@@ -64,15 +66,31 @@ left to right:
 | Tile | Shows | A | X | Y |
 |---|---|---|---|---|
 | **Update 1.x** (only when a newer version is out) | the state of the update | downloads and installs it; when it's done, A again restarts the game | – | – |
-| **A new server** (only when you copied an address that isn't in your list yet) | *new · A: join* and the address | saves it in your list and joins | copies the address | – |
 | **My server** | whether your server is set up, off or running, and who is on it | opens [My server](#my-server) | copies your address for friends | stops your server |
-| **a saved server** (one tile each) | in orange how many players are there, below their names (see [status lines](#what-the-status-lines-mean)) | joins | copies its address | removes it from your list (press twice: *Y again = remove*) |
+| **Server list** (wide, in the middle) | in orange how many players are on your saved servers | opens [the server list](#the-server-list) | – | – |
+| **A new server** (only when you copied an address that isn't in your list yet) | *new* and the address | saves it in your list and joins | copies the address | – |
 | **Enter an address** | – | opens [Enter an address](#enter-an-address) | – | – |
-
-Up to six tiles fit next to each other. The server you joined last moves to the front.
 
 How a friend's server gets into your list: they send you their address (Discord, a message), you copy it (Ctrl+C),
 open your servers - it is there as a tile of its own. A joins and saves it.
+
+The tiles only say how things are; what A, X and Y do is in the button bar at the bottom.
+
+## The server list
+
+All your saved servers as small tiles, six to a row, two rows: at most 12 servers. Left / Right / Up / Down choose a
+tile (at the edge nothing happens).
+
+| On a server tile | |
+|---|---|
+| shows | its name; in orange how many players are there, below their names (see [status lines](#what-the-status-lines-mean)) |
+| A | joins |
+| X | copies its address |
+| Y | removes it from your list (press twice: *Y again = remove*) |
+| B | back to your servers |
+
+The server you joined last moves to the front. With 12 servers the list is full: adding another asks you to remove
+one first. With no servers yet the page has one tile, *Enter an address*.
 
 ## My server
 
@@ -151,10 +169,17 @@ starts over with a new vote when everyone has left. The host needs Horizon Conne
 | *can't be reached* | the server is off, or the host has another Horizon Connect version |
 | *checking…* | the server is being asked (every few seconds while the page is open) |
 | *voting* · *car select* · *driving to event 2* · *event 2 soon* · *event 2 running* · *after event 2* | where the Road Trip on that server is |
-| *no Road Trip · A: start one* | nobody is on the trip; A starts one |
+| *no Road Trip yet* | nobody is on the trip; joining starts one |
 | *host needs Horizon Connect 1.4* | the host has an older version without Road Trips |
 | *Confirm in your browser (Alt+Tab)* | My server: playit.gg waits for you in the browser |
 | *Agent deleted* | My server: your playit agent was deleted on playit.gg → Set up again |
+
+## Crash reports
+
+After a crash a window asks at the next start: *Forza Horizon 2 didn't close normally last time … Send the report?*
+*Yes* sends the log of the crashed run (on the host also the end of the server log of that time), the version, the
+Windows version and your Horizon Connect name to the developer; IP addresses are made unrecognisable first. Closing
+the game normally (its window's X, Azimuth's overlay) never asks.
 
 ## Settings
 
@@ -163,6 +188,7 @@ In `<Azimuth folder>\mods\Horizon Connect\plugins\HorizonConnect.ini`:
 | Setting | |
 |---|---|
 | `[menu] Key=F12` | the menu key: F1–F24, A–Z, 0–9, Insert, Delete, Home, End, PageUp, PageDown, or None. Not F5–F9 (the Azimuth Mapper's hotkeys) |
-| `[menu] IntroSeen=1.4` | the guide was shown; delete the line to see it again |
+| `[menu] IntroSeen=1.4.1` | the guide was shown; delete the line to see it again |
+| `[report] Ask=0` | no question after a crash (default 1: ask) |
 | `[xbl] Gamertag=` | a name only Horizon Connect uses (no hyphen) |
 | `[servers] S1=name\|address` … | your saved servers (the menu keeps these up to date) |

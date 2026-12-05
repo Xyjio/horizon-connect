@@ -1,5 +1,5 @@
 =====================================================================
-  HORIZON CONNECT 1.4.0  -  Forza Horizon 2 online with your friends
+  HORIZON CONNECT 1.4.1  -  Forza Horizon 2 online with your friends
 =====================================================================
 
 Horizon Connect lets you drive together in Forza Horizon 2's online
@@ -71,17 +71,19 @@ internet (like a LAN party). If the host leaves, the session ends.
     on a Road Trip: "HORIZON CONNECT" opens with two tiles, Online
     Free Roam and Online Road Trip. Pick one for your servers.
 
-  The first time after updating to 1.4 a short guide shows how the
-  menu works: A next, B back. After the last step you get to your
+  The first time after updating a short guide shows how the menu
+  works: A next, B back. After the last step you get to your
   servers.
 
-  Every server is a tile. In orange: how many players are on it,
+  In the middle of the page is the server list: in orange how many
+  players are on your servers. A opens all your saved servers as
+  small tiles (at most 12): in orange how many players are on each,
   their names below (or "can't be reached").
 
   Controls in the menu:
       A  join, open                         B  back
       X  copy a server's address            Y  remove a server (press twice)
-      Left/Right  choose a tile
+      Left/Right, Up/Down  choose a tile
 
   If you play with the keyboard through the Azimuth Mapper, its keys
   apply. By default:
@@ -115,7 +117,8 @@ internet (like a LAN party). If the host leaves, the session ends.
   4. If "FREE ROAM SESSION FOUND - press X" shows at the top:
      press X! (You have 20 seconds.)
 
-  Next time the server is a tile in your list: A joins.
+  Next time it is in your server list: A on the server list (the
+  tile in the middle), then A on the server joins.
 
 
 ---------------------------------------------------------------------
@@ -255,7 +258,20 @@ internet (like a LAN party). If the host leaves, the session ends.
 
 
 ---------------------------------------------------------------------
- 9. WHAT DOESN'T WORK (YET)
+ 9. CRASH REPORTS
+---------------------------------------------------------------------
+
+  If the game crashed, a window asks at the next start whether to
+  send a crash report. "Yes" sends the log of the crashed run (on
+  the host also the end of the server log of that time), the
+  version, the Windows version and your Horizon Connect name to the
+  developer. IP addresses are made unrecognisable first. Closing the
+  game normally never asks. Don't want the question: set Ask=0 under
+  [report] in HorizonConnect.ini.
+
+
+---------------------------------------------------------------------
+ 10. WHAT DOESN'T WORK (YET)
 ---------------------------------------------------------------------
 
   - Up to 11 players per server.
@@ -275,7 +291,7 @@ internet (like a LAN party). If the host leaves, the session ends.
 
 
 ---------------------------------------------------------------------
- 10. UNINSTALL
+ 11. UNINSTALL
 ---------------------------------------------------------------------
 
   Delete the folder  <Azimuth folder>\mods\Horizon Connect

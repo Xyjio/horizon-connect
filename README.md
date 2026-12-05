@@ -38,13 +38,14 @@ session on their own PC and the friends join that PC directly - it works much li
 
 - **Your servers as tiles in the pause menu** – the game's own tiles (Social: *Online Free Roam*, *Online Road
   Trip*) open them, or press **F12** (controller: **View**):
-  - every server with who is on it (the number of players in orange, their names below)
+  - the server list: how many players are on your servers; A shows all of them as small tiles, with who is on each
   - an address you copied (e.g. from Discord) shows up as a tile by itself: A joins and saves it
   - **My server** – set up once, then on/off, join and your address for friends on its own page
   - the first time after updating, a short guide to click through shows how it works
 - **Hosting over the internet** without port forwarding: the built-in playit.gg agent makes a tunnel; your
   address stays the same, so friends only have to add it once.
 - **Joining starts the game's own *Private Free Roam Online*** (or its Road Trip) – no menu digging.
+- **Crash reports** – after a crash a window asks whether to send the log to the developer (see *Privacy* below).
 - **Online Road Trips** – vote where to go, pick a car of the destination's class (one everyone has cars in), drive
   there together and race its four events, then on to the next destination.
 - **Races together** – the session leader starts an event, the others join from the game's prompt: starting
@@ -103,6 +104,15 @@ More detail: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 - With four players or more a Road Trip can pick team events, which haven't been tested yet.
 
 What's being worked on and what comes next: **[ROADMAP.md](ROADMAP.md)**.
+
+## Privacy
+
+Horizon Connect sends nothing on its own. Only after a crash, and only when you click *Yes* in the window that asks,
+it sends a crash report: the log of the crashed run (on the host also the end of the server log of that time), the
+version, the Windows version and your Horizon Connect name. IP addresses in the logs are made unrecognisable
+(`85.214.x.x`) before sending. The report goes to a small Cloudflare Worker of the project
+([`tools/report-worker`](tools/report-worker/worker.js)), which passes it on to the developer's Discord channel and
+keeps nothing else. `[report] Ask=0` in `HorizonConnect.ini` turns the question off.
 
 ## Credits
 

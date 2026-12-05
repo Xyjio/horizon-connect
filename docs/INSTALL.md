@@ -39,10 +39,11 @@ you get to your servers.
 | B | back |
 | X | copy a server's address |
 | Y | remove a server from your list (press twice) |
-| Left / Right | choose a tile |
+| Left / Right (Up / Down) | choose a tile |
 
-Every server is a tile: in orange how many players are on it, their names below (or *can't be reached*). What every
-page and tile does: [MENU.md](MENU.md).
+In the middle of the page is the **server list**: in orange how many players are on your servers. A opens all your
+saved servers as small tiles (at most 12): in orange how many players are on each, their names below (or *can't be
+reached*). What every page and tile does: [MENU.md](MENU.md).
 
 With the Azimuth Mapper's default keyboard layout: A = Space or Enter, B = E or Backspace, X = Q, Y = R,
 Left/Right = arrow keys.
@@ -60,7 +61,7 @@ for the menu can be set with `Key=` under `[menu]` in `HorizonConnect.ini`.
    (Or: **Enter an address** → A → **Address** → A pastes it → **Save and join**.)
 4. If *"FREE ROAM SESSION FOUND – press X"* shows at the top, **press X** (within 20 s).
 
-Next time the server is a tile in your list: A joins.
+Next time it is in your server list: A on the server list (the tile in the middle), then A on the server joins.
 
 ## 5. Host
 
@@ -143,6 +144,13 @@ needs 1.4.0. With four players or more the trip can pick team events, which have
 - **Reporting a problem** – send `<Azimuth folder>\mods\Horizon Connect\plugins\HorizonConnect.log` (it is written anew at
   every start).
 
-## 9. Uninstall
+## 9. Crash reports
+
+If the game crashed, a window asks at the next start whether to send a crash report. *Yes* sends the log of the
+crashed run (on the host also the end of the server log of that time), the version, the Windows version and your
+Horizon Connect name to the developer; IP addresses are made unrecognisable first. Closing the game normally never
+asks. Don't want the question: `[report] Ask=0` in `HorizonConnect.ini`.
+
+## 10. Uninstall
 
 Delete `<Azimuth folder>\mods\Horizon Connect`. Your original save is unchanged.
