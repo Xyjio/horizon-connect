@@ -387,7 +387,7 @@ class Relay:
             new = min(cands, key=lambda p: p.joined).index
         if new != self.leader:
             who = by_index[new] if new is not None else None
-            self.log(f'session leader: ' +
+            self.log('session leader: ' +
                   (f'peer {new} (player {who.user})' if who else 'none'))
             self.leader = new
         for to in self.peers.values():

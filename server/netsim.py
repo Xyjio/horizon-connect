@@ -7,7 +7,7 @@ Used only when a file `netsim.json` lies next to relay.py (it is not part of a r
 Every packet to and from such a player (any address but 127.0.0.1, which is the host's own console) is held back
 delay_ms plus up to jitter_ms (each way, so the ping is about twice that) and lost with the chance `loss` (each
 way). With jitter, packets can overtake each other, as on the internet. The host's own console is not touched."""
-import heapq, itertools, json, os, queue, random, socket, threading, time
+import heapq, itertools, json, os, queue, random, threading, time
 
 
 def load(folder):
