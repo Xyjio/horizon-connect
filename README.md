@@ -73,7 +73,7 @@ This repository contains **no game files**. You need your own copy of the game.
 
 ## Install
 
-1. Download `Horizon-Connect-1.4.0.zip` from the [Releases](../../releases) page.
+1. Download `Horizon-Connect-1.4.1.zip` from the [Releases](../../releases) page.
 2. Unzip it and copy the folder `Horizon Connect` into `<Azimuth folder>\mods\`.
 3. Start the game. If Windows Firewall asks about `python` or `playitd`, allow it.
 
@@ -111,8 +111,8 @@ Horizon Connect sends nothing on its own. Only after a crash, and only when you 
 it sends a crash report: the log of the crashed run (on the host also the end of the server log of that time), the
 version, the Windows version and your Horizon Connect name. IP addresses in the logs are made unrecognisable
 (`85.214.x.x`) before sending. The report goes to a small Cloudflare Worker of the project
-([`tools/report-worker`](tools/report-worker/worker.js)), which passes it on to the developer's Discord channel and
-keeps nothing else. `[report] Ask=0` in `HorizonConnect.ini` turns the question off.
+([`tools/report-worker`](tools/report-worker/worker.js)), which passes it on to the developer's Discord channel; the
+Worker itself keeps only a report count and which post belongs to which kind of crash. `[report] Ask=0` in `HorizonConnect.ini` turns the question off.
 
 ## Credits
 

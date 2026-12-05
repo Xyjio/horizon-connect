@@ -9,7 +9,7 @@
 ## 2. Install
 
 1. Back up your save first: copy `<Azimuth folder>\data\titles\1A96545B\saves` somewhere.
-2. Unpack `Horizon-Connect-1.4.0.zip`.
+2. Unpack `Horizon-Connect-1.4.1.zip`.
 3. Copy the folder `Horizon Connect` into `<Azimuth folder>\mods\`.
    `mods\Horizon Connect\mod.json` and `mods\Horizon Connect\plugins\` must be directly inside it.
 4. Check your player name – the name next to the round profile icon at the top right of Azimuth's start window.
@@ -30,7 +30,7 @@ Both ways are in the pause menu:
 - **F12** (controller: **View**) in free roam (also online and on a Road Trip): HORIZON CONNECT opens with two tiles,
   Online Free Roam and Online Road Trip; pick one for your servers.
 
-The first time after updating to 1.4 a short guide shows how the menu works: A next, B back; after the last step
+The first time after updating a short guide shows how the menu works: A next, B back; after the last step
 you get to your servers.
 
 | Button | |
