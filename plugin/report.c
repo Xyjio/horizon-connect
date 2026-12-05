@@ -1,5 +1,7 @@
-// Crash reports. A run that didn't end normally (no "exit:" line at the end of its log: a crash, or the game
-// killed) is noticed at the next start; a popup asks the player whether to send a report. With "Yes" the previous
+// Crash reports. A run that crashed is noticed at the next start; a popup asks the player whether to send a report.
+// Closing the game (its window's X, Azimuth's overlay) ends the process without any notice to the plugin, so a
+// crash is told by what the log says, not by a missing last line: our unhandled-exception filter wrote "CRASH:",
+// or the log ends with an exception (crash_handler's EXCEPTION line and its stack, nothing else of note after). With "Yes" the previous
 // run's log (and, on the host, the end of the server log of that time) goes to the project's report service
 // (tools/report-worker: a Cloudflare Worker that passes it on to the developer's Discord channel). IP addresses in
 // the logs are made unrecognisable before sending. [report] Ask=0 turns the question off.
@@ -9,7 +11,7 @@
 #define REPORT_HOST L"horizon-connect-reports.horizon-connect.workers.dev"
 #define REPORT_PATH L"/report"
 #define REPORT_MARK "crash report: on"               // written at start: a log without it is from an older version
-#define REPORT_EXIT "exit: the game closed normally"  // written when the process ends normally (DllMain)
+#define REPORT_CRASH "CRASH: unhandled exception"    // written by report_filter just before the process goes
 #define REPORT_MAX_LOG (3u * 1024 * 1024)
 #define REPORT_MAX_SERVER (1u * 1024 * 1024)
 
@@ -70,16 +72,44 @@ static int report_check(void) {
   size_t len = 0; FILETIME written;
   char *log = report_tail(prev, REPORT_MAX_LOG, &len, &g_reportSince, &written);
   if (!log) return 0;
-  int crashed = 0;
-  // Only logs of versions that write the exit line count, and only when it isn't there.
-  if (strstr(log, REPORT_MARK) && !strstr(log, REPORT_EXIT)) {
-    crashed = 1;
-    char *last = NULL, *p = log;
+  int crashed = 0, marked = 0;
+  {   // the mark is near the start (the tail of a long log doesn't reach it)
+    size_t hn = 0; char *head = NULL;
+    HANDLE f = CreateFileW(prev, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f != INVALID_HANDLE_VALUE) {
+      head = malloc(4097); DWORD got = 0;
+      if (head && ReadFile(f, head, 4096, &got, NULL)) { head[got] = 0; hn = got; }
+      CloseHandle(f);
+    }
+    marked = head && hn && strstr(head, REPORT_MARK);
+    free(head);
+  }
+  if (marked) {   // only logs of versions that look for crashes this way
+    char *crash = strstr(log, REPORT_CRASH), *last = NULL, *p = log;
     while ((p = strstr(p, "EXCEPTION ")) != NULL) { last = p; p++; }
-    if (last) {
-      size_t n = strcspn(last, "\r\n");
-      snprintf(g_reportReason, sizeof g_reportReason, "%.*s", (int)(n < 500 ? n : 500), last);
-    } else snprintf(g_reportReason, sizeof g_reportReason, "ended without closing (no exception in the log: killed, hang, or a crash the log didn't see)");
+    if (!crash && last) {
+      // The exception is the end of the log: after its line only its stack, and anything else within 2 s of it
+      // (other threads still writing for a moment) - a run that went on after it wasn't killed by it.
+      double at = 0, end = 0; const char *ls = last;
+      while (ls > log && ls[-1] != '\n') ls--;
+      at = atof(ls);
+      const char *q = strchr(last, '\n');
+      int other = 0;
+      while (q && q[1]) {
+        const char *line = q + 1, *eol = strchr(line, '\n');
+        size_t n = eol ? (size_t)(eol - line) : strlen(line);
+        int stack = 0;
+        for (size_t k = 0; k + 11 <= n; k++) if (!memcmp(line + k, "    stack +", 11)) { stack = 1; break; }
+        if (!stack) { double t = atof(line); if (t > end) end = t; other++; }
+        q = eol;
+      }
+      if (!other || end - at < 2.0) crash = last;
+    }
+    if (crash) {
+      crashed = 1;
+      size_t n = strcspn(crash, "\r\n");
+      snprintf(g_reportReason, sizeof g_reportReason, "%.*s", (int)(n < 500 ? n : 500), crash);
+    }
   }
   free(log);
   return crashed;
@@ -192,20 +222,58 @@ static DWORD WINAPI report_thread(void *unused) {
   return 0;
 }
 
+static double now_seconds(void) {
+  LARGE_INTEGER t; QueryPerformanceCounter(&t);
+  return (double)(t.QuadPart - g_t0.QuadPart) / g_freq.QuadPart;
+}
+
+// The process's last stop for an exception nobody handled: one line (no lock: the thread that holds it may be the
+// one that crashed), then whatever filter was there before.
+static LPTOP_LEVEL_EXCEPTION_FILTER g_reportPrevFilter;
+static LONG WINAPI report_filter(EXCEPTION_POINTERS *e) {
+  if (g_log != INVALID_HANDLE_VALUE) {
+    char where[160], line[400];
+    crash_where(e->ContextRecord->Rip, where, sizeof where);
+    int n = snprintf(line, sizeof line, "%9.3f [%5lu] " REPORT_CRASH " %08lx at %s\r\n", now_seconds(), GetCurrentThreadId(),
+                     e->ExceptionRecord->ExceptionCode, where);
+    DWORD w; if (n > 0) WriteFile(g_log, line, (DWORD)n, &w, NULL);
+  }
+  return g_reportPrevFilter ? g_reportPrevFilter(e) : EXCEPTION_CONTINUE_SEARCH;
+}
+// The game or Azimuth may set its own filter later: ours goes back on top, theirs is called after it.
+static void report_filter_keep(void) {
+  LPTOP_LEVEL_EXCEPTION_FILTER was = SetUnhandledExceptionFilter(report_filter);
+  if (was != report_filter) g_reportPrevFilter = was;
+}
+
+static DWORD WINAPI report_filter_thread(void *unused) {
+  (void)unused;
+  for (;;) { Sleep(5000); report_filter_keep(); }
+  return 0;
+}
+
+// [report] TestCrash=N: the plugin crashes on purpose N seconds after start (to try the report). Once: the setting
+// is put back to 0 first.
+static DWORD WINAPI report_test_crash(void *seconds) {
+  Sleep((DWORD)(uintptr_t)seconds * 1000);
+  WritePrivateProfileStringW(L"report", L"TestCrash", L"0", g_ini);
+  logf("crash report: TestCrash - crashing on purpose now");
+  *(volatile int *)(uintptr_t)8 = 1;
+  return 0;
+}
+
 // At start, after the log was moved to HorizonConnect.prev.log and the new one opened.
 static void report_start(const wchar_t *dir) {
   wcsncpy(g_reportDir, dir, MAX_PATH - 1);
   int crashed = report_check();
   // (the reason isn't repeated here: this log's own check must not find the old exception again)
-  logf(REPORT_MARK " (the last run %s)", crashed ? "ended without closing: asking to send a report" : "closed normally, or had no crash report yet");
+  logf(REPORT_MARK " (the last run %s)", crashed ? "crashed: asking to send a report" : "didn't crash, as far as its log tells");
+  report_filter_keep();
+  HANDLE keep = CreateThread(NULL, 0, report_filter_thread, NULL, 0, NULL);
+  if (keep) CloseHandle(keep);
+  int test = GetPrivateProfileIntW(L"report", L"TestCrash", 0, g_ini);
+  if (test > 0) { HANDLE t = CreateThread(NULL, 0, report_test_crash, (void *)(uintptr_t)test, 0, NULL); if (t) CloseHandle(t); }
   if (!crashed || !GetPrivateProfileIntW(L"report", L"Ask", 1, g_ini)) return;
   HANDLE t = CreateThread(NULL, 0, report_thread, NULL, 0, NULL);
   if (t) CloseHandle(t);
-}
-
-// DllMain on the process's normal end: one line, written without the log's lock (other threads are gone).
-static void report_exit(void) {
-  if (g_log == INVALID_HANDLE_VALUE) return;
-  static const char line[] = REPORT_EXIT "\r\n";
-  DWORD w; WriteFile(g_log, line, sizeof line - 1, &w, NULL);
 }

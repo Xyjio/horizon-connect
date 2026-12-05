@@ -932,7 +932,7 @@ static void start(const wchar_t *path) {
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID r) {
-  if (reason == DLL_PROCESS_DETACH && r) { report_exit(); return TRUE; }   // the process ends normally
+  (void)r;
   if (reason != DLL_PROCESS_ATTACH) return TRUE;
   DisableThreadLibraryCalls(inst);
   wchar_t path[MAX_PATH]; GetModuleFileNameW(inst, path, MAX_PATH);
