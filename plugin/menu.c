@@ -539,7 +539,7 @@ static int ping_known(const Ping *p, wchar_t *out, int n) {
 static void roadtrip_text(const Ping *p, wchar_t *out, int n) {
   if (!ping_known(p, out, n)) return;
   if (p->roadtrip < 0) { _snwprintf(out, n, L"%ls", TR(L"Host braucht Horizon Connect 1.4", L"host needs Horizon Connect 1.4")); return; }
-  if (p->roadtrip == 0) { _snwprintf(out, n, L"%ls", TR(L"keine Autotour · A: neue starten", L"no Road Trip · A: start one")); return; }
+  if (p->roadtrip == 0) { _snwprintf(out, n, L"%ls", TR(L"noch keine Autotour", L"no Road Trip yet")); return; }
   wchar_t where[64];
   switch (p->stage) {
   case 0: case 1: _snwprintf(where, 64, L"%ls", TR(L"Abstimmung", L"voting")); break;
@@ -589,9 +589,9 @@ static void row_text(int i, wchar_t *out, int n) {
   case ROW_AGENTGONE: out[0] = 0; break;
   case ROW_NEWAGENT: _snwprintf(out, n, L"%ls", g_hostState > 0 ? host_state_text() : L"›"); break;
   case ROW_OWN:
-    if (g_agentDeleted && g_hostState <= 0) _snwprintf(out, n, L"%ls", TR(L"Agent gelöscht · A: öffnen", L"agent deleted · A: open"));
-    else if (!host_set_up()) _snwprintf(out, n, L"%ls", g_hostState != 0 ? host_state_text() : TR(L"noch nicht eingerichtet\nA: einrichten", L"not set up yet\nA: set up"));
-    else { own_text(g_pickKind, out, n - 30); _snwprintf(out + wcslen(out), n - wcslen(out), L"\n%ls", TR(L"A: Einstellungen", L"A: settings")); }
+    if (g_agentDeleted && g_hostState <= 0) _snwprintf(out, n, L"%ls", TR(L"Agent gelöscht", L"agent deleted"));
+    else if (!host_set_up()) _snwprintf(out, n, L"%ls", g_hostState != 0 ? host_state_text() : TR(L"noch nicht eingerichtet", L"not set up yet"));
+    else own_text(g_pickKind, out, n);
     break;
   case ROW_HOSTJOIN:
     if (g_hostState == 3) own_text(g_pickKind, out, n);
@@ -604,31 +604,11 @@ static void row_text(int i, wchar_t *out, int n) {
     else if (!host_set_up()) _snwprintf(out, n, L"%ls", TR(L"einrichten ›", L"set up ›"));
     else own_text(1, out, n);
     break;
-  case ROW_CLIP: _snwprintf(out, n, L"%ls\n%ls", TR(L"neu · A: beitreten", L"new · A: join"), g_clipAddress); break;
+  case ROW_CLIP: _snwprintf(out, n, L"%ls\n%ls", TR(L"neu", L"new"), g_clipAddress); break;
   case ROW_COPYADDR: _snwprintf(out, n, L"%ls", g_rowServer[i] >= 0 && g_rowServer[i] < g_serverCount ? g_servers[g_rowServer[i]].address : L"—"); break;
   case ROW_RENAME: _snwprintf(out, n, L"%ls", g_rowServer[i] >= 0 && g_rowServer[i] < g_serverCount ? g_servers[g_rowServer[i]].name : L"—"); break;
   case ROW_SRVDELETE: _snwprintf(out, n, L"%ls", g_deleteArmed == g_rowServer[i] ? TR(L"Nochmal A = löschen", L"A again = delete") : L"›"); break;
-  case ROW_SERVERS: {   // the servers someone is on, one line each; otherwise how many are saved
-    int len = 0, shown = 0; out[0] = 0;
-    for (int k = 0; k < g_serverCount && shown < 4; k++) {
-      const Ping *q = ping_for(g_servers[k].address);
-      long there = !q || q->state != PING_UP ? 0 : g_pickKind == 2 ? q->roadtrip : q->players;
-      if (there <= 0) continue;
-      const wchar_t *who = g_pickKind == 2 ? q->tripNames : q->names;
-      int m = who[0] ? _snwprintf(out + len, n - len, L"%ls%ls: %ls", len ? L"\n" : L"", g_servers[k].name, who)
-                     : _snwprintf(out + len, n - len, TR(L"%ls%ls: %ld Spieler", L"%ls%ls: %ld players"), len ? L"\n" : L"", g_servers[k].name, there);
-      if (m < 0) break;
-      len += m; shown++;
-    }
-    if (!shown) {
-      if (!g_serverCount) _snwprintf(out, n, L"%ls", TR(L"noch keine Server gespeichert", L"no servers saved yet"));
-      else if (g_serverCount == 1) _snwprintf(out, n, L"%ls", TR(L"1 Server · gerade niemand online", L"1 server · nobody on right now"));
-      else _snwprintf(out, n, TR(L"%d Server · gerade niemand online", L"%d servers · nobody on right now"), g_serverCount);
-    }
-    if (g_serverCount)   // how many are saved (at most MAX_SERVERS)
-      len = (int)wcslen(out), _snwprintf(out + len, n - len, TR(L"\nA: alle %d anzeigen", L"\nA: show all %d"), g_serverCount);
-    break;
-  }
+  case ROW_SERVERS: _snwprintf(out, n, L" "); break;   // the tile shows only the players online (count line)
   case ROW_SERVER:
     if (g_deleteArmed == g_rowServer[i]) { _snwprintf(out, n, L"%ls", TR(L"Nochmal Y = entfernen", L"Y again = remove")); break; }
     if (g_pickKind == 2) roadtrip_text(ping_for(g_servers[g_rowServer[i]].address), out, n);
@@ -640,7 +620,7 @@ static void row_text(int i, wchar_t *out, int n) {
   case ROW_ROADTRIP:
     if (g_rowServer[i] < 0) own_text(2, out, n); else roadtrip_text(ping_for(g_servers[g_rowServer[i]].address), out, n);
     break;
-  case ROW_EMPTY: _snwprintf(out, n, L"%ls", TR(L"A: Adresse eingeben", L"A: enter an address")); break;
+  case ROW_EMPTY: _snwprintf(out, n, L"%ls", TR(L"Adresse eingeben", L"enter an address")); break;
   case ROW_ADD: _snwprintf(out, n, L"%ls", TR(L"von Hand", L"by hand")); break;
   case ROW_HOST: case ROW_SAVE: case ROW_CANCEL: _snwprintf(out, n, L">"); break;
   case ROW_DELETE: _snwprintf(out, n, L"%ls", g_deleteArmed == g_editIndex ? TR(L"Nochmal A = löschen", L"A again = delete") : L"›"); break;
@@ -651,18 +631,18 @@ static void row_text(int i, wchar_t *out, int n) {
     else _snwprintf(out, n, L"%ls", TR(L"(optional)", L"(optional)"));
     break;
   }
-  case ROW_ADDRESS: _snwprintf(out, n, L"%ls", g_editAddress[0] ? g_editAddress : TR(L"A: aus Zwischenablage einfügen", L"A: paste from the clipboard")); break;
+  case ROW_ADDRESS: _snwprintf(out, n, L"%ls", g_editAddress[0] ? g_editAddress : TR(L"noch leer", L"empty")); break;
   case ROW_STATUS: _snwprintf(out, n, L"%ls", host_state_text()); break;
-  case ROW_HOSTADDR: _snwprintf(out, n, L"%ls%ls", g_hostAddress[0] ? g_hostAddress : L"—", g_pageTiles ? TR(L"\nA: kopieren", L"\nA: copy") : L""); break;
-  case ROW_HOSTTOGGLE: _snwprintf(out, n, L"%ls", g_hostState == 3 ? TR(L"läuft\nA: beenden", L"running\nA: stop")
-                                                 : g_hostState > 0 ? host_state_text() : TR(L"aus\nA: starten", L"off\nA: start")); break;
-  case ROW_OWNNAME: _snwprintf(out, n, L"%ls%ls", g_ownName, g_pageTiles ? TR(L"\nA: kopierten Text übernehmen", L"\nA: use the copied text") : L""); break;
+  case ROW_HOSTADDR: _snwprintf(out, n, L"%ls", g_hostAddress[0] ? g_hostAddress : L"—"); break;
+  case ROW_HOSTTOGGLE: _snwprintf(out, n, L"%ls", g_hostState == 3 ? TR(L"läuft", L"running")
+                                                 : g_hostState > 0 ? host_state_text() : TR(L"aus", L"off")); break;
+  case ROW_OWNNAME: _snwprintf(out, n, L"%ls", g_ownName); break;
   case ROW_UPDATE: _snwprintf(out, n, L"%ls",
                               g_updateState == 1 ? TR(L"Wird installiert …", L"Installing…")
                             : g_updateState == 3 ? TR(L"Wird neu gestartet …", L"Restarting…")
-                            : g_updateState == 2 ? TR(L"Fertig – A: Spiel neu starten", L"Done – A: restart the game")
-                            : g_updateState < 0 ? TR(L"Fehlgeschlagen – A: Download-Seite", L"Failed – A: download page")
-                            : TR(L"A: jetzt aktualisieren", L"A: update now")); break;
+                            : g_updateState == 2 ? TR(L"Fertig – Spiel neu starten", L"Done – restart the game")
+                            : g_updateState < 0 ? TR(L"Fehlgeschlagen – Download-Seite", L"Failed – download page")
+                            : TR(L"jetzt aktualisieren", L"update now")); break;
   default: _snwprintf(out, n, L" ");
   }
 }
@@ -692,8 +672,7 @@ static void count_text(int i, wchar_t *out, int n) {
       if (q && q->state == PING_UP) all += trip ? (q->roadtrip > 0 ? q->roadtrip : 0) : q->players;
     }
     if (all == 1) _snwprintf(out, n, L"%ls", TR(L"1 SPIELER ONLINE", L"1 PLAYER ONLINE"));
-    else if (all > 1) _snwprintf(out, n, TR(L"%ld SPIELER ONLINE", L"%ld PLAYERS ONLINE"), all);
-    else _snwprintf(out, n, L" ");
+    else _snwprintf(out, n, TR(L"%ld SPIELER ONLINE", L"%ld PLAYERS ONLINE"), all);
     return;
   }
   long players = !p || p->state != PING_UP ? 0 : trip ? p->roadtrip : p->players;
@@ -867,8 +846,8 @@ static int open_page(void *pause, int kind) {
         L"Vote where to go, pick a car of the class, drive there together and race four events. Then on to the next destination. The host needs Horizon Connect 1.4.",
         TILE_ICON(L"RoadTripProgress"), 1 },
       { L"LOS GEHT'S", L"LET'S GO",
-        L"Diese Anleitung kommt nur einmal. A: weiter zu deinen Servern.",
-        L"This guide shows only once. A: on to your servers.",
+        L"Diese Anleitung kommt nur einmal. Weiter geht es zu deinen Servern.",
+        L"This guide shows only once. Next up: your servers.",
         TILE_ICON(L"JoinClub"), 0 },
     };
     const int total = (int)(sizeof steps / sizeof *steps);
