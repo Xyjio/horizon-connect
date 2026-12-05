@@ -17,7 +17,7 @@
 
 static wchar_t g_reportDir[MAX_PATH];     // the plugin folder (ends with a backslash)
 static char g_reportReason[600];
-static FILETIME g_reportSince;            // when the previous run started (its log's creation time)
+static FILETIME g_reportSince, g_reportUntil;   // when the previous run started and when its log was last written
 
 // Reads at most the last `max` bytes of a file. *len gets the size; the caller frees.
 static char *report_tail(const wchar_t *path, size_t max, size_t *len, FILETIME *created, FILETIME *written) {
@@ -71,6 +71,7 @@ static int report_check(void) {
   wchar_t prev[MAX_PATH]; _snwprintf(prev, MAX_PATH, L"%lsHorizonConnect.prev.log", g_reportDir);
   size_t len = 0; FILETIME written;
   char *log = report_tail(prev, REPORT_MAX_LOG, &len, &g_reportSince, &written);
+  g_reportUntil = written;
   if (!log) return 0;
   int crashed = 0, marked = 0;
   {   // the mark is near the start (the tail of a long log doesn't reach it)
@@ -134,14 +135,16 @@ static void mp_file(char **buf, size_t *len, size_t *cap, const char *filename, 
   mp_add(buf, len, cap, head, (size_t)h); mp_add(buf, len, cap, data, n); mp_add(buf, len, cap, "\r\n", 2);
 }
 
-// The newest server log written while the previous run was going (the host's), or NULL.
+// The server log of the previous run (the host's): started before its log ended, written after it began; or NULL.
+// (Not the one this start has just opened.)
 static char *report_server_log(size_t *len) {
   wchar_t pattern[MAX_PATH], best[MAX_PATH] = L""; FILETIME bestTime = { 0 };
   _snwprintf(pattern, MAX_PATH, L"%lsHorizonConnect\\server\\logs\\server-*.log", g_reportDir);
   WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pattern, &fd);
   if (h == INVALID_HANDLE_VALUE) return NULL;
   do {
-    if (CompareFileTime(&fd.ftLastWriteTime, &g_reportSince) >= 0 && CompareFileTime(&fd.ftLastWriteTime, &bestTime) > 0) {
+    if (CompareFileTime(&fd.ftLastWriteTime, &g_reportSince) >= 0 && CompareFileTime(&fd.ftCreationTime, &g_reportUntil) <= 0 &&
+        CompareFileTime(&fd.ftLastWriteTime, &bestTime) > 0) {
       bestTime = fd.ftLastWriteTime; _snwprintf(best, MAX_PATH, L"%lsHorizonConnect\\server\\logs\\%ls", g_reportDir, fd.cFileName);
     }
   } while (FindNextFileW(h, &fd));
