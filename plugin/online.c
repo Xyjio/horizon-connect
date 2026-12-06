@@ -178,9 +178,12 @@ static void start_local_server(void) {
   // --leader-xuid: when this PC hosts, its own player gets the crown (session leader)
   // [online] OpenToLan=1: the relay also takes consoles from the LAN (by this PC's address); otherwise only this PC
   // and the playit agent reach it
+  // [online] Captures=1: the server records every request and relay message in server\captures (for debugging)
   int lan = GetPrivateProfileIntW(L"online", L"OpenToLan", 0, g_ini);
-  _snwprintf(cmd, 4 * MAX_PATH, L"\"%ls\" -I -u \"%ls\\run_server.py\" --game \"%ls\" --port %d --game-port %d --game-host %ls --leader-xuid %llu",
-             py, srv, game, g_localPort, g_localPort, lan ? L"::" : L"127.0.0.1", wcstoull(g_xuid, NULL, 10));
+  int captures = GetPrivateProfileIntW(L"online", L"Captures", 0, g_ini);
+  _snwprintf(cmd, 4 * MAX_PATH, L"\"%ls\" -I -u \"%ls\\run_server.py\" --game \"%ls\" --port %d --game-port %d --game-host %ls --leader-xuid %llu%ls",
+             py, srv, game, g_localPort, g_localPort, lan ? L"::" : L"127.0.0.1", wcstoull(g_xuid, NULL, 10),
+             captures ? L" --captures" : L"");
   HANDLE p = spawn_hidden(cmd, srv, L"local server");
   if (p) CloseHandle(p);
 }

@@ -22,6 +22,8 @@ ap.add_argument('--no-traffic', action='store_true', help='no online traffic (th
 ap.add_argument('--leader-xuid', type=int, help="the host's player id: its console is the session leader (crown) when it joins")
 ap.add_argument('--game', default=os.environ.get('FH2_GAME', xls.EXE),
                 help='the FH2 game folder (Anthem_1.0.0.64_x64__8wekyb3d8bbwe) or its exe; the message schemas are read from it')
+ap.add_argument('--captures', action='store_true', help='record every request (--out: requests.jsonl, request bodies as *.bin) '
+                'and every relay message (udp.jsonl); for debugging, off by default')
 ap.add_argument('--out', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'captures'))
 args = ap.parse_args()
 os.makedirs(args.out, exist_ok=True)
@@ -487,7 +489,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         stamp = datetime.datetime.now().strftime('%H:%M:%S.%f')[:-3]
         rec = {'n': i, 'time': stamp, 'method': self.command, 'host': host, 'path': self.path,
                'headers': {k: v for k, v in self.headers.items()}, 'body_len': len(body)}
-        if body:
+        if body and args.captures:
             name = f'{i:05d}-{host}.bin'
             with open(os.path.join(args.out, name), 'wb') as f: f.write(body)
             rec['body_file'] = name
@@ -530,8 +532,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         status, reply, ctype = st, json.dumps(obj).encode(), 'application/json'
                         rec['reply_text'] = reply.decode()[:4000]
                     break
-        with lock, open(os.path.join(args.out, 'requests.jsonl'), 'a', encoding='utf-8') as f:
-            f.write(json.dumps(rec) + '\n')
+        if args.captures:
+            with lock, open(os.path.join(args.out, 'requests.jsonl'), 'a', encoding='utf-8') as f:
+                f.write(json.dumps(rec) + '\n')
         what = f' [{call[1]} -> {status}, {len(reply)} bytes]' if call[1] else ''
         print(f'{stamp} #{i} {self.command} {host}{self.path} ({len(body)} bytes){what}', flush=True)
         self.send_response(status)
@@ -546,9 +549,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
 
-relay.start(args.out, lock, args.game_port, host=args.game_host, mirror=args.mirror, leader_xuid=args.leader_xuid, start_hour=args.start_hour,
+relay.start(args.out if args.captures else None, lock, args.game_port, host=args.game_host, mirror=args.mirror, leader_xuid=args.leader_xuid, start_hour=args.start_hour,
             traffic_models=[] if args.no_traffic else traffic.load_models(exe),
             drivatar_names=[d['GamerTag'] for d in DRIVATARS if d.get('GamerTag')],
             drivatar_cars=drivatars.load_cars(exe), gamedb=roadtrip.find_gamedb(exe))
-print(f'fh2srv listening on {args.host}:{args.port}, captures in {args.out}', flush=True)
+print(f'fh2srv listening on {args.host}:{args.port}, ' + (f'captures in {args.out}' if args.captures else 'no captures'), flush=True)
 http.server.ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()

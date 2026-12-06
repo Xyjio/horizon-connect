@@ -69,7 +69,7 @@ The first time (once):
 
 1. Pause menu → Social → **Online Free Roam** → **My server** → A → **Set up** → A.
 2. Your browser opens playit.gg (free; it is how your friends reach you over the internet). Log in or sign up and
-   confirm.(**Make sure your account is verified** or the game wont be able to setup a tunnel)
+   confirm. (**Make sure your account is verified**, or the game won't be able to set up a tunnel.)
 3. Go back to the game. After a few seconds the page shows **Server on / off**, **Join** and **Address**.
 
 Every time:

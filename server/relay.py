@@ -1469,7 +1469,7 @@ class Relay:
         if reply:
             rec['reply'] = reply.hex()
         routine = all(x in ('CarPredictionFull', 'MsgCarCollision') for x in notes[1:])
-        if not routine:                      # the cars would fill the log; they are counted instead
+        if not routine and self.out_dir:     # the cars would fill the log; they are counted instead (no out_dir: no captures)
             with self.lock, open(os.path.join(self.out_dir, 'udp.jsonl'), 'a', encoding='utf-8') as f:
                 f.write(json.dumps(rec) + '\n')
         quiet = all(x in ('Ping', 'Pong', 'CarPredictionFull', 'MsgCarCollision') or x.startswith('peer ') for x in notes) and self.n > 30
@@ -1567,15 +1567,17 @@ class Hub:
 
     @staticmethod
     def lobby_type(data):
-        """The lobby type an OpenConnection asks for (None: not an OpenConnection)."""
+        """The lobby type an OpenConnection asks for (None: not an OpenConnection). Any packet id: when the first
+        OpenConnection is lost, the console sends it again in a packet with the next id."""
         try:
             p = nerd.parse(data)
             if not p:
                 return None
             hdr, r = p
-            if hdr['id'] != 0 or r.left() < 7 or r.bits(7) != 0:
+            if r.left() < 7 or r.bits(7) != 0:
                 return None
-            return nerd.read_open_connection(r)['a']
+            oc = nerd.read_open_connection(r)
+            return oc['a'] if oc['game'] == 'Flagship' else None
         except Exception:
             return None
 

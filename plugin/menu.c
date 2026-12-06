@@ -577,7 +577,7 @@ static const wchar_t *host_state_text(void) {
   return g_hostState == 3 ? TR(L"Online", L"Online")
        : g_hostState == 2 ? TR(L"Im Browser bestätigen (Alt+Tab)", L"Confirm in your browser (Alt+Tab)")
        : g_hostState == 1 ? TR(L"Wird gestartet …", L"Starting…")
-       : g_hostState == -2 ? TR(L"Agent gelöscht – siehe Server hosten", L"Agent deleted – see Host a server")
+       : g_hostState == -2 ? TR(L"Agent gelöscht – siehe Mein Server", L"Agent deleted – see My server")
        : g_hostState < 0 ? TR(L"Fehlgeschlagen", L"Failed") : TR(L"Offline", L"Offline");
 }
 

@@ -54,6 +54,8 @@ class Console:
         self.port, self.name, self.xuid, self.lobby, self.loss = port, name, xuid, lobby, loss
         self.vote_index, self.drive_s, self.race_s, self.finish = vote, drive_s, race_s, finish
         self.garage = garage
+        # packet loss from a fixed seed (SIM_SEED to try others), so a failing run can be repeated
+        self.rng = random.Random(f"{os.environ.get('SIM_SEED', '1')}/{name}/{xuid}")
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.s.bind(('127.0.0.1', 0))
         self.s.settimeout(0.02)
@@ -91,7 +93,7 @@ class Console:
             self.unacked[pid] = (time.monotonic(), list(msgs))
         ack, bits = self.acks.header()
         data = nerd.packet(body, count=len(msgs), pid=pid, ack=ack, ackbits=bits)
-        if random.random() >= self.loss:
+        if self.rng.random() >= self.loss:
             self.s.sendto(data, ('127.0.0.1', self.port))
 
     def send(self, *msgs):
@@ -128,7 +130,7 @@ class Console:
                 return
             except OSError:
                 return
-            if random.random() < self.loss:
+            if self.rng.random() < self.loss:
                 continue
             p = nerd.parse(data)
             if not p:
