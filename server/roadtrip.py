@@ -107,19 +107,21 @@ def pick_classes(garages, rng=random):
 
 def pick_candidates(gamedb, players, rng=random, garages=()):
     """Three locations with four events each (and a class each) for a vote, from AnthemOnlineEvents: events of a
-    Road Trip location whose race mode allows this many players, spread over the race modes as FH2MP does."""
+    Road Trip location whose race mode allows this many players, spread over the race modes as FH2MP does, and
+    each on a track of its own where the location has enough (several events share a track and differ only in
+    laps: 152 and 153 at location 8 came one after the other on 2026-12-06)."""
     c = _db(gamedb)
     try:
-        rows = c.execute('SELECT e.AnthemOnlineEventId, e.RoadTripLocationId, e.RaceModeId, m.MinimumPlayers '
+        rows = c.execute('SELECT e.AnthemOnlineEventId, e.RoadTripLocationId, e.RaceModeId, m.MinimumPlayers, e.TrackId '
                          'FROM AnthemOnlineEvents e JOIN RaceModes m ON m.id = e.RaceModeId '
                          'WHERE e.RoadTripLocationId > 0 AND m.MinimumPlayers <= ? AND e.RaceModeId NOT IN (-1)',
                          (max(1, players),)).fetchall()
     finally:
         c.close()
-    by_loc, min_players = {}, {}
-    for ev, loc, mode, minp in rows:
+    by_loc, min_players, track = {}, {}, {}
+    for ev, loc, mode, minp, trk in rows:
         by_loc.setdefault(loc, {}).setdefault(mode, []).append(ev)
-        min_players[ev] = minp
+        min_players[ev], track[ev] = minp, trk
     eligible = sorted(l for l, modes in by_loc.items()
                       if l not in EXCLUDED_LOCATIONS and sum(len(v) for v in modes.values()) >= EVENTS_PER_LOCATION)
     if len(eligible) < 3:
@@ -128,11 +130,26 @@ def pick_candidates(gamedb, players, rng=random, garages=()):
     events = []
     for loc in locs:
         pools = {m: rng.sample(v, len(v)) for m, v in by_loc[loc].items()}
-        picked = []
+        picked, tracks, repeat = [], set(), False
         while len(picked) < EVENTS_PER_LOCATION:
+            before = len(picked)
             for m in rng.sample(sorted(pools), len(pools)):
-                if pools[m] and len(picked) < EVENTS_PER_LOCATION:
-                    picked.append(pools[m].pop())
+                if len(picked) >= EVENTS_PER_LOCATION:
+                    break
+                fresh = [e for e in pools[m] if repeat or track[e] not in tracks]
+                if fresh:
+                    e = fresh[-1]
+                    pools[m].remove(e)
+                    picked.append(e)
+                    tracks.add(track[e])
+            if len(picked) == before:
+                repeat = True        # fewer tracks than events here: a track comes again, but not right after itself
+        for i in range(1, len(picked)):
+            if track[picked[i]] == track[picked[i - 1]]:
+                j = next((k for k in range(len(picked)) if track[picked[k]] != track[picked[i]]
+                          and (k == 0 or track[picked[k - 1]] != track[picked[i]])), None)
+                if j is not None:
+                    picked[i], picked[j] = picked[j], picked[i]
         events.append(picked)
     classes = pick_classes(list(garages), rng)
     mins = [[int(min_players[e]) for e in evs] for evs in events]
@@ -318,10 +335,17 @@ class RoadTrip:
             if self.cand:
                 self.send_selection(p, selection_vars(self.cand, self.counts()))
             values = dict(State=self.state, StateEndTime=self.end_ms)
+            late = self.state in (PREPARE, IN_EVENT, FINALISE) and self.winner >= 0
+            if late:
+                # The event is already set up or running without this console. Told InEvent, it fast-travels to
+                # the event and waits there for good ("Fast travel to destination", 2026-12-06). Driving to the
+                # destination instead, it is in free roam there and joins the next event with the others.
+                values = dict(State=DRIVE, StateEndTime=0, CompletedEventCount=self.idx)
             if self.winner >= 0:
                 values.update(CurrentLocationId=self.cand['locs'][self.winner], NextRaceId=self.race())
             self.send_synced(p, **values)
-            self.log(f'{self.r.who(p)} gets the trip: State {STATE_NAMES[self.state]}')
+            self.log(f'{self.r.who(p)} gets the trip: State {STATE_NAMES[self.state]}'
+                     + (' (came during the event: told to drive to the destination, joins the next one)' if late else ''))
         if self.drive_wait and self.state == DRIVE:
             ps = self.started()
             if not self.drive_ready_at and ps and all(getattr(p, 'rt_pstate', 0) == DRIVE for p in ps):
@@ -535,11 +559,21 @@ class RoadTrip:
             self.log(f'the options of event {race} can\'t be read to set its {laps} lap(s) ({e}): passed on as they are')
             return None
         want = {gameopts.END_CONDITION_ID: (3, gameopts.END_LAPS), gameopts.NUM_LAPS_ID: (32, laps)}
-        changed = {k: v for k, v in want.items() if values.get(k) != v}
+        # What the host console's options say by now for this event: an update holds only the values that changed,
+        # and the console sends back each value we set. Judged by single updates, every echo lacked the other value,
+        # so the two were set again and again (2026-12-06, event 156: thousands of updates a second).
+        cur = (self.cand, self.winner, self.idx)
+        known = getattr(self, 'laps_known', None)
+        if known is None or known[0] is not cur[0] or known[1:3] != cur[1:]:
+            known = self.laps_known = (*cur, {})
+        state = known[3]
+        state.update({k: v for k, v in values.items() if k in want})
+        changed = {k: v for k, v in want.items() if state.get(k) != v}
         if not changed:
             return None
         said = [str(values[k][1]) if k in values else 'absent' for k in want]
-        values.update(want)
+        state.update(changed)
+        values.update(changed)
         self.log(f'the options of event {race} said end condition {said[0]} and NumLaps {said[1]}; the game '
                  f'database says {laps} lap(s): set to that with the laps end condition')
         size, val = gameopts.encode(values)

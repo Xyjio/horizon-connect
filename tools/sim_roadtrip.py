@@ -69,6 +69,7 @@ class Console:
         self.selections = []                 # every full vote screen it got: (locations, classes)
         self.console_vars, self.session = {}, {}
         self.configures, self.grids, self.starts = [], 0, []
+        self.echoes = 0                      # GameOptions values sent back to the server (see receive)
         self.history = []                    # (time, what) for the report
         self.errors = []
         self.joined = False
@@ -235,8 +236,20 @@ class Console:
             for k, v in nerd.read_console_vars(o['payload']).items():
                 self.console_vars[k] = v
         elif o['router'] == 6 and o['id'] == 0 and o['a'] and not o['b']:
-            self.gopts.update(gameopts.fields(o['payload'].pos, o['payload'].val))   # the event's options
+            got = gameopts.fields(o['payload'].pos, o['payload'].val)
+            self.gopts.update(got)                                    # the event's options
             self.gopts_updates.append(o['seq'])
+            if self.granted:
+                # the owner sends back each value it is given, one per update (as the game did on 2026-12-06)
+                for vid, (width, v) in sorted(got.items()):
+                    self.echoes += 1
+                    if self.echoes > 200:
+                        break
+                    size, val = gameopts.encode({vid: (width, v)})
+                    self.gopts_seq = (self.gopts_seq + 1) % 255
+                    w = nerd.BitWriter().bits(8, 7).bits(6, 4).bits(1, 1).bits(0, 1).bits(0, 2)
+                    w.bits(self.gopts_seq, 8).bits(size, 14)
+                    self.send(nerd.concat(w, nerd.BitWriter().bits(val, size)))
         elif o['router'] == 6 and o['id'] == 1 and not o['a']:
             rr = nerd.BitReader(bytes(o['payload'].buf))
             widths = {0: 3, 1: 2, 2: 2, 3: 32, 4: 1, 5: 1, 6: 1, 7: 32, 9: 32, 10: 8, 11: 32, 12: 32}
@@ -443,6 +456,8 @@ def sc_full(gamedb):
     r.check(r.run(3, lambda: all(c.rt.get('State') == roadtrip.VOTE and c.rt.get('CompletedEventCount') == 0
                                  and c.selections[-1][0] == tuple(r.rt().cand['locs']) for c in (a, b))),
             'the consoles see the new vote and its new destinations')
+    echoes = a.echoes + b.echoes
+    r.check(echoes <= 4 * 4, f'the lap counts settle: {echoes} values sent back for 4 events (no back and forth)')
     r.errors()
     return r
 
@@ -479,6 +494,8 @@ def sc_rejoin(gamedb):
     b.join()
     r.check(r.run(5, lambda: b.rt.get('State', 0) != roadtrip.INITIALISING),
             f'the guest gets the trip state on rejoining ({STATE[b.rt.get("State", 0)]})')
+    r.check(b.rt.get('State') == roadtrip.DRIVE and b.rt.get('CurrentLocationId') == r.rt().cand['locs'][r.rt().winner],
+            'coming in during the event, it drives to the destination (not InEvent: that waits for good)')
     r.check(r.run(30, lambda: r.trip.event_no >= 2 and r.trip.event_state == 'racing'), 'event 2 starts')
     r.check(sorted(p.index for p in r.trip.participants) == [1, 2], 'both take part in event 2')
     r.check(r.run(30, lambda: r.rt().state == roadtrip.FINALISE), 'event 2 ends')
@@ -623,6 +640,31 @@ def sc_laps(gamedb):
     out = rt.fix_laps(opts(0, 0))
     r.check(out is not None and lap_values(out[0]) == (1, laps) and lap_values(out[1]) == (1, laps),
             f'no end condition and 0 laps become the laps end condition and {laps}')
+    # the host console sends back each value it is given, one per update (2026-12-06): no endless back and forth
+    ev, laps = pick['sprint']
+    rt.cand = dict(locs=[1, 2, 3], events=[[ev] * 4] * 3, classes=[0, 0, 0])
+
+    def one(vid, width, v):
+        size, val = gameopts.encode({vid: (width, v)})
+        return nerd.BitWriter().bits(val, size)
+    out = rt.fix_laps(one(gameopts.NUM_LAPS_ID, 32, 1))
+    r.check(out is not None and lap_values(out[1]) == (1, None), 'sprint: only the lap count written: the end condition is added')
+    r.check(rt.fix_laps(one(gameopts.END_CONDITION_ID, 3, 1)) is None, 'its echo (end condition alone) changes nothing')
+    r.check(rt.fix_laps(one(gameopts.NUM_LAPS_ID, 32, 1)) is None, 'the lap count alone again changes nothing')
+    out = rt.fix_laps(one(gameopts.NUM_LAPS_ID, 32, 3))
+    r.check(out is not None and lap_values(out[1]) == (None, 1), 'the game writes 3 laps again: set back to 1')
+    rt.idx = 1
+    out = rt.fix_laps(one(gameopts.END_CONDITION_ID, 3, 1))
+    r.check(out is not None and lap_values(out[1]) == (None, 1), 'the next event starts over: its lap count is added')
+    rt.idx = 0
+    # four events of a destination are on four tracks (152 and 153 share track 840 and came in a row on 2026-12-06)
+    import random as _random
+    db = sqlite3.connect(gamedb)
+    track = dict(db.execute('SELECT AnthemOnlineEventId, TrackId FROM AnthemOnlineEvents'))
+    db.close()
+    twice = sum(len({track[e] for e in evs}) < len(evs)
+                for seed in range(300) for evs in roadtrip.pick_candidates(gamedb, 2, rng=_random.Random(seed))['events'])
+    r.check(twice == 0, f'300 votes: no destination has a track twice ({twice})')
     bad = nerd.BitWriter().bits(1023, 10).bits(0, 5)
     r.check(rt.fix_laps(bad) is None, 'options that can\'t be read are passed on as they are')
     rt.winner = -1
