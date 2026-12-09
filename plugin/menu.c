@@ -1118,6 +1118,15 @@ static void join_server(int row, int server, int trip) {
   Server *s = &g_servers[server];
   const Ping *p = ping_for(s->address);
   if (trip && p && p->state == PING_UP && p->roadtrip < 0) { say(row, TR(L"Der Host braucht Horizon Connect 1.4", L"The host needs Horizon Connect 1.4")); return; }
+  // A server that doesn't answer can't be joined: the game would wait at "session found" and go solo (2026-12-09,
+  // a friend's saved server that was off). A ping can get lost, so A again within 5 s joins all the same.
+  static int downRow = -1; static ULONGLONG downAt;
+  if (p && p->state == PING_DOWN && !(downRow == row && GetTickCount64() - downAt < 5000)) {
+    downRow = row; downAt = GetTickCount64();
+    say(row, TR(L"Antwortet nicht – ist der Server an? A nochmal: trotzdem", L"Not answering – is the server on? A again: join anyway"));
+    return;
+  }
+  downRow = -1;
   if (!online_set_join(s->address)) { say(row, TR(L"Adresse nicht gefunden – prüfen", L"Address not found – check it")); return; }
   wchar_t address[128]; wcscpy(address, s->address);
   server_to_front(address);
