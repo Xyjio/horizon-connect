@@ -63,8 +63,10 @@ through the host's playit.gg tunnel.
   how the menu works (`[menu] IntroSeen`). The saved servers (at most 12) are on a page of their own, a grid of
   small tiles (6 × 2): the list's items host is a `WrapPanel`, as in the game's own grid lists; `hook_video_button`
   passes on only moves to the next tile, so the game's focus and the plugin's count can't part.
-- `report.c` – crash reports. `crash_handler` (vectored) logs every exception with its stack; an unhandled-exception
-  filter (kept on top, chaining to whatever was set after it) writes `CRASH:` just before the process goes. At the
+- `report.c` – crash reports. `crash_handler` (vectored) logs exceptions with their stack (at most 20, the same
+  address at most twice, so another mod's caught exceptions can't use them all up); an unhandled-exception filter
+  (kept on top, chaining to whatever was set after it) writes `CRASH:` with the registers and stack just before the
+  process goes. At the
   next start a log with `CRASH:`, or one that ends with an exception, counts as a crash: a popup asks whether to
   send the log (and on the host the end of that run's server log; IP addresses masked) to
   `tools/report-worker`, a Cloudflare Worker that passes it on to the developer's Discord forum channel, one post
@@ -150,7 +152,8 @@ through the host's playit.gg tunnel.
 - fh2srv answers only the game's requests (`X-Horizon-Host` and a 127.0.0.1 / localhost Host).
 - `run_server.py` – starts `fh2srv.py` and keeps its output in `logs\` (at most the newest 30, none older
   than a month, together at most 200 MB; capture lists over 20 MB are rotated, request bodies older than 7 days
-  removed).
+  removed). The captures (`captures\requests.jsonl`, request bodies, `udp.jsonl`) are written only with
+  `--captures`, which the plugin passes for `[online] Captures=1`.
 - `update.py` – installs the newest release from GitHub over the running mod: changed files are swapped in (files
   in use are renamed to `*.update-old`, deleted by the plugin at the next start), `HorizonConnect.ini` keeps the
   player's values and gets new settings added, and a failed swap is undone.

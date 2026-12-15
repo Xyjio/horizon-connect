@@ -21,6 +21,12 @@ Found a bug or have a wish? Open an [issue](../../issues).
 
 ## ✅ Done
 
+### 1.4.2
+- Works with **Extra Options 0.6.1** (mods in `mods\Forza Horizon 2\`).
+- Road Trip fixes: joining on a bad connection, lap counts, no track twice per destination, joining during an event.
+- Crash reports with the call stack; the player id is set even when another plugin changed it.
+- A server that doesn't answer isn't joined at once; captures only when turned on.
+
 ### 1.4.1
 - The server list: all saved servers as small tiles (at most 12), the players online in the middle of the page.
 - Crash reports: after a crash, one click sends the log to the developer.

@@ -191,5 +191,6 @@ Extra Options 0.4.4 `<Azimuth folder>\mods\Horizon Connect`):
 | `[menu] Key=F12` | the menu key: F1–F24, A–Z, 0–9, Insert, Delete, Home, End, PageUp, PageDown, or None. Not F5–F9 (the Azimuth Mapper's hotkeys) |
 | `[menu] IntroSeen=1.4.1` | the guide was shown; delete the line to see it again |
 | `[report] Ask=0` | no question after a crash (default 1: ask) |
+| `[online] Captures=1` | the server records every message in `server\captures` (for finding bugs; default 0) |
 | `[xbl] Gamertag=` | a name only Horizon Connect uses (no hyphen) |
 | `[servers] S1=name\|address` … | your saved servers (the menu keeps these up to date) |

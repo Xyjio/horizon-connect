@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.2 (not released yet)
+## 1.4.2
 
 - **Extra Options 0.6.1** works (tested with Extra Options 0.6.1 on Azimuth 1.0.4: loading, menu, hosting and
   joining free roam). Extra Options 0.6 keeps its mods in `mods\Forza Horizon 2\` and moves `mods\Horizon Connect`

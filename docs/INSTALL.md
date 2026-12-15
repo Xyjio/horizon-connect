@@ -9,7 +9,7 @@
 ## 2. Install
 
 1. Back up your save first: copy `<Azimuth folder>\data\titles\1A96545B\saves` somewhere.
-2. Unpack `Horizon-Connect-1.4.1.zip`.
+2. Unpack `Horizon-Connect-1.4.2.zip`.
 3. Copy the folder `Horizon Connect` into the mods folder of Extra Options: `<Azimuth folder>\mods\Forza Horizon 2\`
    (Extra Options 0.6 and newer; with 0.4.4 it is `<Azimuth folder>\mods\`). `mod.json` and `plugins\` must be
    directly inside `Horizon Connect`. A copy in the old place is moved there by Extra Options 0.6 by itself. Below,
