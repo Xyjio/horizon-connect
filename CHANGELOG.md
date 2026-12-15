@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.2 (not released yet)
+
+- **Extra Options 0.6.1** works (tested with Extra Options 0.6.1 on Azimuth 1.0.4: loading, menu, hosting and
+  joining free roam). Extra Options 0.6 keeps its mods in `mods\Forza Horizon 2\` and moves `mods\Horizon Connect`
+  there by itself; the guides now say so.
+- The player id is set even when another plugin has put its own id into Azimuth (a crash report had "original bytes
+  differ": the game and the server used different ids).
+- A crash report now has the crash's registers and call stack. Before, other mods could use up the 20 logged
+  exceptions, and the report had only the address.
+- **Road Trip:** joining with a lost first packet put the player into free roam; the lap count of an event no longer
+  goes back and forth thousands of times; a destination's four events are on four different tracks; whoever comes
+  in during an event drives to the destination and joins the next one instead of waiting at "Fast travel" for good.
+- A server that doesn't answer isn't joined at once (A again within 5 s joins all the same).
+- Captures (`server\captures`) only with `[online] Captures=1`.
+- The text for a deleted playit agent points to *My server*.
+
 ## 1.4.1
 
 - **The server list.** The servers page now has a wide *Server list* tile in the middle with the number of players

@@ -66,7 +66,7 @@ session on their own PC and the friends join that PC directly - it works much li
 ## Requirements
 
 - Forza Horizon 2 for Xbox One, version **1.0.0.64**, running in **Azimuth 1.0.4**
-- **Extra Options 0.4.4** (the mod loader)
+- **Extra Options 0.6.1** or 0.4.4 (the mod loader)
 - Windows 10 or 11
 
 This repository contains **no game files**. You need your own copy of the game.

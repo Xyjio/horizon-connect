@@ -1,6 +1,6 @@
 // Horizon Connect - HorizonConnect.dll: brings Forza Horizon 2's online free roam back for players who host it themselves.
 //
-// How it is loaded: as an Extra Options plugin (FH2PluginInitialize, Azimuth 1.0.4, mods\Horizon Connect\plugins\).
+// How it is loaded: as an Extra Options plugin (FH2PluginInitialize, Azimuth 1.0.4; Extra Options 0.6: mods\Forza Horizon 2\Horizon Connect\plugins\, 0.4.4: mods\Horizon Connect\plugins\).
 // The older way still works for Azimuth 0.9.x: as data\bin\azimuth-tls.dll in front of the original one (renamed
 // azimuth-tls-next.dll), whose exports it forwards (horizonconnect.def).
 //

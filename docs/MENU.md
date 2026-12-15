@@ -183,7 +183,8 @@ the game normally (its window's X, Azimuth's overlay) never asks.
 
 ## Settings
 
-In `<Azimuth folder>\mods\Horizon Connect\plugins\HorizonConnect.ini`:
+In `plugins\HorizonConnect.ini` in the mod folder (`<Azimuth folder>\mods\Forza Horizon 2\Horizon Connect`, with
+Extra Options 0.4.4 `<Azimuth folder>\mods\Horizon Connect`):
 
 | Setting | |
 |---|---|

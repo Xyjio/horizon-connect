@@ -20,7 +20,7 @@ internet (like a LAN party). If the host leaves, the session ends.
 
   - Forza Horizon 2 (Xbox One, version 1.0.0.64) that you own,
     running in Azimuth 1.0.4 on your PC
-  - Extra Options 0.4.4 (the mod loader for Azimuth) installed
+  - Extra Options 0.6.1 or 0.4.4 (the mod loader for Azimuth) installed
   - Windows 10 or 11, an internet connection
 
   If the game already runs with Extra Options for you, you're set.
@@ -36,10 +36,13 @@ internet (like a LAN party). If the host leaves, the session ends.
 
   1. Unpack this ZIP.
 
-  2. Copy the folder "Horizon Connect" into Azimuth's mods folder:
-         <Azimuth folder>\mods\Horizon Connect\
+  2. Copy the folder "Horizon Connect" into the mods folder of
+     Extra Options 0.6 and newer:
+         <Azimuth folder>\mods\Forza Horizon 2\Horizon Connect\
+     (with Extra Options 0.4.4: <Azimuth folder>\mods\Horizon Connect\;
+     Extra Options 0.6 moves it from there by itself).
      The file "mod.json" and the folder "plugins" must be directly
-     inside it.
+     inside it. Below, "the mod folder" means this folder.
 
   3. Check your player name. It is the name next to the round profile
      icon at the top right of Azimuth's start window. The others see
@@ -48,7 +51,7 @@ internet (like a LAN party). If the host leaves, the session ends.
      - Don't use a hyphen (-), or the game shows "Player 1" instead
        of your name.
      For a name used only by Horizon Connect: in the file
-     mods\Horizon Connect\plugins\HorizonConnect.ini enter it after
+     plugins\HorizonConnect.ini in the mod folder enter it after
      "Gamertag=" (e.g. Gamertag=Max123).
 
   4. Start Forza Horizon 2.
@@ -95,7 +98,7 @@ internet (like a LAN party). If the host leaves, the session ends.
   pointer mode, in which W and S no longer accelerate or brake. If
   gas and reverse stop working, press F6 once (outside the menu).
   That's why Horizon Connect uses F12. You can set another key in
-  mods\Horizon Connect\plugins\HorizonConnect.ini under [menu] Key=
+  plugins\HorizonConnect.ini in the mod folder under [menu] Key=
   (not F5 to F9: those belong to the Mapper).
 
 
@@ -253,7 +256,7 @@ internet (like a LAN party). If the host leaves, the session ends.
 
   Reporting a problem
       Send the person who gave you the mod the file
-          <Azimuth folder>\mods\Horizon Connect\plugins\HorizonConnect.log
+          plugins\HorizonConnect.log in the mod folder
       (it is written anew at every start).
 
 
@@ -294,7 +297,7 @@ internet (like a LAN party). If the host leaves, the session ends.
  11. UNINSTALL
 ---------------------------------------------------------------------
 
-  Delete the folder  <Azimuth folder>\mods\Horizon Connect
+  Delete the mod folder (see 2. INSTALL).
   Your original save is unchanged.
 
 

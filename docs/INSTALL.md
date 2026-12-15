@@ -3,19 +3,21 @@
 ## 1. What you need
 
 - Forza Horizon 2 (Xbox One, version 1.0.0.64) that you own, running in **Azimuth 1.0.4**
-- **Extra Options 0.4.4** installed (the mod loader for Azimuth)
+- **Extra Options 0.6.1** (or 0.4.4) installed (the mod loader for Azimuth)
 - Windows 10 or 11 and an internet connection
 
 ## 2. Install
 
 1. Back up your save first: copy `<Azimuth folder>\data\titles\1A96545B\saves` somewhere.
 2. Unpack `Horizon-Connect-1.4.1.zip`.
-3. Copy the folder `Horizon Connect` into `<Azimuth folder>\mods\`.
-   `mods\Horizon Connect\mod.json` and `mods\Horizon Connect\plugins\` must be directly inside it.
+3. Copy the folder `Horizon Connect` into the mods folder of Extra Options: `<Azimuth folder>\mods\Forza Horizon 2\`
+   (Extra Options 0.6 and newer; with 0.4.4 it is `<Azimuth folder>\mods\`). `mod.json` and `plugins\` must be
+   directly inside `Horizon Connect`. A copy in the old place is moved there by Extra Options 0.6 by itself. Below,
+   *the mod folder* means this `Horizon Connect` folder.
 4. Check your player name – the name next to the round profile icon at the top right of Azimuth's start window.
    Everyone in your group should have a different one, and it must not contain a hyphen (`-`), or the game
    shows "Player 1" instead. For a name used only by Horizon Connect, set `Gamertag=` in
-   `mods\Horizon Connect\plugins\HorizonConnect.ini`.
+   `plugins\HorizonConnect.ini` in the mod folder.
 5. Start the game. If Windows Firewall asks about `python` or `playitd`, allow it.
 
 At the first start you get your own player id automatically. Your save so far is copied for it, so you keep your
@@ -141,8 +143,8 @@ needs 1.4.0. With four players or more the trip can pick team events, which have
 - **A player is missing from the race positions (top right) of the others** – happened when players joined a
   session that had been running for a while: the host's server sent them packets bigger than the game reads, so
   part of the other players' data never arrived. Fixed in 1.2.3; the host needs it.
-- **Reporting a problem** – send `<Azimuth folder>\mods\Horizon Connect\plugins\HorizonConnect.log` (it is written anew at
-  every start).
+- **Reporting a problem** – send `plugins\HorizonConnect.log` from the mod folder (it is written anew at every start).
+  A crash is better sent with the crash report (section 9).
 
 ## 9. Crash reports
 
@@ -153,4 +155,5 @@ asks. Don't want the question: `[report] Ask=0` in `HorizonConnect.ini`.
 
 ## 10. Uninstall
 
-Delete `<Azimuth folder>\mods\Horizon Connect`. Your original save is unchanged.
+Delete the mod folder (`<Azimuth folder>\mods\Forza Horizon 2\Horizon Connect`, with Extra Options 0.4.4
+`<Azimuth folder>\mods\Horizon Connect`). Your original save is unchanged.
