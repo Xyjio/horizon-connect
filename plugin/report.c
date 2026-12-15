@@ -240,6 +240,10 @@ static LONG WINAPI report_filter(EXCEPTION_POINTERS *e) {
     int n = snprintf(line, sizeof line, "%9.3f [%5lu] " REPORT_CRASH " %08lx at %s\r\n", now_seconds(), GetCurrentThreadId(),
                      e->ExceptionRecord->ExceptionCode, where);
     DWORD w; if (n > 0) WriteFile(g_log, line, (DWORD)n, &w, NULL);
+    // where it came from: without this a report had only the address (2026-12-13, the 20 logged exceptions were
+    // used up by another mod)
+    static LONG dumped;
+    if (InterlockedIncrement(&dumped) <= 2) crash_dump(e);
   }
   return g_reportPrevFilter ? g_reportPrevFilter(e) : EXCEPTION_CONTINUE_SEARCH;
 }

@@ -347,13 +347,12 @@ static void crash_where(DWORD64 a, char *out, size_t n) {
     GetModuleFileNameW(m, name, MAX_PATH);
     const wchar_t *base = wcsrchr(name, L'\\'); base = base ? base + 1 : name;
     snprintf(out, n, "%ls+%llx", base, a - (DWORD64)m);
-  } else snprintf(out, n, "%llx", a);
+  } else if (a > 0x140000000ULL && a < 0x143a18000ULL) snprintf(out, n, "game+%llx", a - 0x140000000ULL);
+  else snprintf(out, n, "%llx", a);
 }
-static LONG CALLBACK crash_handler(EXCEPTION_POINTERS *e) {
+// Registers and the return addresses on the stack of an exception, to HorizonConnect.log.
+static void crash_dump(EXCEPTION_POINTERS *e) {
   DWORD code = e->ExceptionRecord->ExceptionCode;
-  if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW &&
-      code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_PRIV_INSTRUCTION && code != 0xC0000409) return EXCEPTION_CONTINUE_SEARCH;
-  if (InterlockedIncrement(&g_crashLogs) > 20) return EXCEPTION_CONTINUE_SEARCH;
   CONTEXT *c = e->ContextRecord; char where[160];
   crash_where(c->Rip, where, sizeof where);
   logf("EXCEPTION %08lx at %s (rip %llx) info %llx %llx; rax %llx rbx %llx rcx %llx rdx %llx rsi %llx rdi %llx r8 %llx r9 %llx rsp %llx",
@@ -376,6 +375,21 @@ static LONG CALLBACK crash_handler(EXCEPTION_POINTERS *e) {
       crash_where(v, where, sizeof where); logf("    stack +%llx: %s", (DWORD64)sp - c->Rsp, where); shown++;
     }
   }
+}
+// Every access violation and the like, caught or not, is logged: at most 20, and the same address only twice. Other
+// mods may cause and catch exceptions by the dozen (Event Lab: 20 at one address in a report of 2026-12-13), which
+// used up all 20 before the real crash; the crash itself is logged by report_filter in any case.
+static LONG CALLBACK crash_handler(EXCEPTION_POINTERS *e) {
+  DWORD code = e->ExceptionRecord->ExceptionCode;
+  if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW &&
+      code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_PRIV_INSTRUCTION && code != 0xC0000409) return EXCEPTION_CONTINUE_SEARCH;
+  static DWORD64 seen[16]; static LONG seenCount[16], seenUsed;
+  DWORD64 rip = e->ContextRecord->Rip; int k;
+  for (k = 0; k < 16 && k < seenUsed && seen[k] != rip; k++) {}
+  if (k < 16 && k == seenUsed) { seen[k] = rip; InterlockedIncrement(&seenUsed); }
+  if (k < 16 && InterlockedIncrement(&seenCount[k]) > 2) return EXCEPTION_CONTINUE_SEARCH;
+  if (InterlockedIncrement(&g_crashLogs) > 20) return EXCEPTION_CONTINUE_SEARCH;
+  crash_dump(e);
   return EXCEPTION_CONTINUE_SEARCH;
 }
 #include "input.c"

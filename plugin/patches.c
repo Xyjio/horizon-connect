@@ -48,8 +48,16 @@ static void xuid_patch(void) {
   BYTE *az = (BYTE *)GetModuleHandleW(NULL);
   BYTE orig[10] = { 0x49, 0xB8 }, repl[10] = { 0x49, 0xB8 };
   ULONG64 azx = 0x9000000000000ULL;
+  // The id in the movabs isn't always Azimuth's: another plugin may have set its own (a report of 2026-12-13 with
+  // Extra Options 0.6.1: "original bytes differ"). The game then used that id and the server ours. The build is
+  // known (its vtables matched), so a movabs r8 there is the one to patch, whatever id it holds.
+  BYTE *at = az + l->xuidRva;
+  if (readable(at, 10) && at[0] == 0x49 && at[1] == 0xB8 && memcmp(at + 2, &azx, 8)) {
+    memcpy(&azx, at + 2, 8);
+    logf("patch Xuid: the game's id was %llu, not Azimuth's (another plugin?): set to ours", azx);
+  }
   memcpy(orig + 2, &azx, 8); memcpy(repl + 2, &x, 8);
-  patch_bytes(az + l->xuidRva, orig, repl, 10, "Xuid", 0);
+  patch_bytes(at, orig, repl, 10, "Xuid", 0);
   logf("xuid %llu", x);
 }
 
